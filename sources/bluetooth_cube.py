@@ -1,0 +1,183 @@
+"""透過藍牙連接真方塊。實作 CubeSource。
+
+藍牙在自己的執行緒執行，流程是：掃描 → 連線 → 確認金鑰 → 接收，斷線就從頭再來。
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+from bleak import BleakClient, BleakScanner
+from bleak.exc import BleakError
+
+from core.cube_source import Connection, CubeListener
+from sources.moyu_protocol import (
+    BATTERY, INFO, NOTIFY_UUID, STATUS, WRITE_UUID,
+    BatteryPacket, MoyuCipher, StatusPacket, TurnPacket, mac_from_name, parse_packet, request,
+)
+from sources.turn_tracker import TurnTracker
+
+_NAME_PREFIX = "WCU_MY32"
+_SCAN_SECONDS = 10.0
+
+
+class BluetoothCube:
+    def __init__(self, retry_seconds: float = 2.0, reply_seconds: float = 1.5):
+        self._retry_seconds = retry_seconds
+        self._reply_seconds = reply_seconds
+        self._thread: threading.Thread | None = None
+
+    # ── CubeSource：由其他執行緒呼叫 ──
+
+    def start(self, listener: CubeListener) -> None:
+        if self._thread:
+            return
+        self._listener = listener
+        self._is_ready = threading.Event()
+        self._thread = threading.Thread(target=lambda: asyncio.run(self._run()), name="bluetooth", daemon=True)
+        self._thread.start()
+        self._is_ready.wait()
+
+    def stop(self) -> None:
+        if not self._thread:
+            return
+        self._loop.call_soon_threadsafe(self._main_task.cancel)
+        self._thread.join(timeout=5)
+        self._thread = None
+
+    def request_state(self) -> None:
+        if self._thread:
+            self._loop.call_soon_threadsafe(self._state_wanted.set)
+
+    # ── 以下都在藍牙執行緒 ──
+
+    async def _run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._main_task = asyncio.current_task()
+        self._state_wanted = asyncio.Event()       # 需要方塊回報狀態時設定
+        self._state_received = asyncio.Event()
+        self._is_ready.set()
+        try:
+            while True:
+                message = await self._run_once()
+                self._listener.on_connection(Connection.DISCONNECTED, message)
+                await asyncio.sleep(self._retry_seconds)
+        except asyncio.CancelledError:
+            pass                                   # stop() 要求結束
+
+    async def _run_once(self) -> str:
+        """掃描並連線一次，直到斷線為止。回傳結束的原因，給使用者看。"""
+        try:
+            self._listener.on_connection(Connection.SEARCHING, "")
+            device, advertisement = await _find_cube()
+            if device is None:
+                return "找不到方塊：請轉一下喚醒它，並確認手機 App 沒有連著"
+            self._listener.on_connection(Connection.CONNECTING, "")
+            return await self._communicate(device, candidate_macs(device, advertisement))
+        except Exception as error:                 # 藍牙的錯誤種類很多；回報後重試，不讓執行緒中止
+            return f"藍牙發生問題：{error or type(error).__name__}"
+
+    async def _communicate(self, device, macs: list[str]) -> str:
+        disconnected = asyncio.Event()
+        async with BleakClient(device, disconnected_callback=lambda _: disconnected.set()) as client:
+            if not await self._find_working_key(client, macs):
+                return "方塊沒有回應：請確認它沒有連著其他裝置"
+            self._listener.on_connection(Connection.CONNECTED, "")
+            while not disconnected.is_set():
+                await _wait_for_any(disconnected, self._state_wanted)
+                if self._state_wanted.is_set() and not disconnected.is_set():
+                    self._state_wanted.clear()
+                    await self._send(client, STATUS)
+        return "連線中斷，正在重新連線"
+
+    async def _find_working_key(self, client, macs: list[str]) -> bool:
+        """不確定哪個 MAC 才對，所以逐一嘗試；金鑰正確時方塊才會回報狀態。"""
+        if not macs:
+            return False
+        self._use_mac(macs[0])                     # 訂閱後隨時可能收到封包，要先有金鑰
+        await client.start_notify(NOTIFY_UUID, self._on_notification)
+        for mac in macs:
+            self._use_mac(mac)
+            for kind in (INFO, STATUS, BATTERY):
+                await self._send(client, kind)
+            if await self._is_state_received():
+                return True
+            await self._send(client, STATUS)       # 可能只是漏了一包，再問一次
+            if await self._is_state_received():
+                return True
+        return False
+
+    def _use_mac(self, mac: str) -> None:
+        self._cipher = MoyuCipher(mac)
+        self._tracker = TurnTracker()
+        self._state_received.clear()
+        self._state_wanted.clear()
+
+    async def _is_state_received(self) -> bool:
+        try:
+            await asyncio.wait_for(self._state_received.wait(), self._reply_seconds)
+            return True
+        except TimeoutError:
+            return False
+
+    async def _send(self, client, kind: int) -> None:
+        command = request(self._cipher, kind)
+        try:
+            await client.write_gatt_char(WRITE_UUID, command, response=True)
+        except BleakError:                         # 有些方塊不支援「需回應」的寫入
+            await client.write_gatt_char(WRITE_UUID, command, response=False)
+
+    def _on_notification(self, _characteristic, data: bytearray) -> None:
+        arrived_at = time.perf_counter()           # 第一件事就是記時間，不受後續處理影響
+        try:
+            packet = parse_packet(self._cipher.decrypt(bytes(data)))
+        except ValueError:
+            return                                 # 雜訊，或目前試的金鑰不對
+
+        if isinstance(packet, StatusPacket):
+            self._tracker.synchronize(packet.turn_count)
+            self._listener.on_state(packet.facelets)
+            self._state_received.set()
+        elif isinstance(packet, BatteryPacket):
+            self._listener.on_battery(packet.percent)
+        elif isinstance(packet, TurnPacket):
+            for notation, seconds in self._tracker.accept(packet, arrived_at):
+                self._listener.on_turn(notation, seconds)
+            if not self._tracker.is_synchronized:
+                self._state_wanted.set()           # 遺失太多步，直接問方塊現在的樣子
+
+
+def candidate_macs(device, advertisement) -> list[str]:
+    """可能的 MAC，最可靠的在前：廣播資料、系統位址、由名稱推導。"""
+    candidates = [
+        ":".join(f"{byte:02X}" for byte in reversed(data[-6:]))
+        for data in advertisement.manufacturer_data.values() if len(data) >= 6
+    ]
+    if device.address.count(":") == 5:             # 有些系統給的是 UUID，不是 MAC
+        candidates.append(device.address.upper())
+    if by_name := mac_from_name(device.name):
+        candidates.append(by_name)
+    return list(dict.fromkeys(candidates))         # 去重複並保持順序
+
+
+async def _find_cube():
+    found = [None, None]
+
+    def is_cube(device, advertisement) -> bool:
+        if not (device.name or "").startswith(_NAME_PREFIX):
+            return False
+        found[1] = advertisement
+        return True
+
+    found[0] = await BleakScanner.find_device_by_filter(is_cube, timeout=_SCAN_SECONDS)
+    return found
+
+
+async def _wait_for_any(*events: asyncio.Event) -> None:
+    waiting = [asyncio.ensure_future(event.wait()) for event in events]
+    try:
+        await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in waiting:
+            task.cancel()

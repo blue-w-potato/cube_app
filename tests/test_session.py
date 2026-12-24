@@ -1,0 +1,153 @@
+from datetime import datetime
+
+import pytest
+
+from core.cube import Cube, parse_turn
+from core.session import Phase, SolveSession
+from tests.test_scramble import quarter_turns
+
+NOW = datetime(2026, 12, 24, 20, 0)
+
+
+class Player:
+    """扮演使用者與方塊：照提示打亂、倒著轉回去，並記得實際的樣子。"""
+
+    def __init__(self, record=None):
+        self.recorded = []
+        self.session = SolveSession(record or self.recorded.append, now=lambda: NOW)
+        self.cube, self.turned, self.time = Cube(), [], 100.0
+
+    @property
+    def progress(self):
+        return self.session.progress
+
+    def connect(self):
+        self.session.on_state(self.cube.facelets())
+
+    def turn(self, notation, gap=0.5):
+        self.time += gap
+        self.cube.turn(parse_turn(notation))
+        self.turned.append(notation)
+        self.session.on_turn(notation, self.time)
+
+    def scramble(self):
+        while self.progress.phase is Phase.SCRAMBLING:
+            for turn in quarter_turns(self.progress.next_turn):
+                self.turn(turn)
+
+    def undo_all(self, keep=0):
+        while len(self.turned) > keep:
+            turn = self.turned[-1]
+            self.turn(turn[0] if turn.endswith("'") else turn + "'")
+            del self.turned[-2:]
+
+
+@pytest.fixture
+def player():
+    player = Player()
+    player.connect()
+    return player
+
+
+def test_waits_until_the_cube_is_known():
+    player = Player()
+    assert player.progress.phase is Phase.WAITING
+    player.session.on_turn("R", 1)
+    player.session.restart()
+    assert player.progress.phase is Phase.WAITING
+
+
+def test_full_solve(player):
+    assert player.progress.phase is Phase.SCRAMBLING and len(player.progress.steps) == 20
+    player.scramble()
+    assert player.progress.phase is Phase.READY
+    scrambled, count = player.cube.facelets(), len(player.turned)
+    player.time += 15                                # 觀察多久都不算時間
+    player.undo_all(keep=1)
+    assert player.progress.phase is Phase.SOLVING and player.recorded == []
+    player.undo_all()
+
+    [solve] = player.recorded
+    assert solve.scramble == scrambled and solve.solved_at == NOW
+    assert len(solve.moves) == count
+    assert solve.seconds == pytest.approx((count - 1) * 0.5)
+    assert player.progress.last_solve is solve
+    assert player.progress.phase is Phase.SCRAMBLING and not any(player.progress.done)
+
+
+def test_ten_solves_in_a_row(player):
+    for _ in range(10):
+        player.scramble()
+        player.undo_all()
+    assert len(player.recorded) == 10
+    assert len({solve.scramble for solve in player.recorded}) == 10
+
+
+@pytest.mark.parametrize("turns", [0, 7])
+def test_cancel_then_continue_from_where_the_cube_is(player, turns):
+    player.scramble()
+    for turn in ["R", "U", "F"] * 3:
+        if turns:
+            player.turn(turn)
+            turns -= 1
+    player.session.restart()
+    assert player.progress.phase is Phase.SCRAMBLING and player.recorded == []
+    player.scramble()
+    assert player.progress.phase is Phase.READY
+    player.undo_all()
+    assert len(player.recorded) == 1
+
+
+def test_new_scramble_while_scrambling(player):
+    first = player.progress.steps
+    player.session.restart()
+    assert player.progress.steps != first
+
+
+def test_same_state_does_not_interrupt(player):
+    player.scramble()
+    player.undo_all(keep=5)
+    player.connect()                                 # 斷線又重連，但沒有漏掉轉動
+    assert player.progress.phase is Phase.SOLVING
+    player.undo_all()
+    assert len(player.recorded) == 1
+
+
+def test_lost_turns_cancel_the_solve_and_say_why(player):
+    player.scramble()
+    player.undo_all(keep=5)
+    player.cube.turn(parse_turn("R"))                # 這一步沒有被通知
+    player.connect()
+    assert player.progress.phase is Phase.SCRAMBLING
+    assert "不計" in player.progress.notice and player.recorded == []
+    player.scramble()
+    assert player.progress.notice == ""              # 開始下一次後，舊的說明就該消失
+
+
+def test_lost_turns_while_scrambling_gives_a_new_scramble(player):
+    first = player.progress.steps
+    player.cube.turn(parse_turn("R"))
+    player.connect()
+    assert player.progress.steps != first and player.progress.notice == ""
+
+
+def test_save_failure_is_reported_but_the_result_is_kept():
+    def fail(solve):
+        raise OSError("磁碟已滿")
+    player = Player(fail)
+    player.connect()
+    player.scramble()
+    player.undo_all()
+    assert "磁碟已滿" in player.progress.notice
+    assert player.progress.last_solve and player.progress.phase is Phase.SCRAMBLING
+
+
+def test_clock_adjustment_never_makes_time_go_backwards(player):
+    player.scramble()
+    player.undo_all(keep=3)
+    player.time -= 5                                 # 重新對齊時鐘時可能倒退
+    player.undo_all()
+    times = [move.seconds for move in player.recorded[0].moves]
+    assert times == sorted(times)
+
+

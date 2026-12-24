@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>智慧方塊解題診斷器</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
+  <script type="module" src="app.js"></script>
+</head>
+<body data-screen="replay">
+  <aside>
+    <nav class="tabs">
+      <button data-open="replay">歷史重播</button>
+      <button data-open="live">即時解題</button>
+    </nav>
+    <section class="replay-only">
+      <header><h1>解題紀錄</h1><span id="solve-count"></span></header>
+      <p id="problems" role="status"></p>
+      <nav id="solve-list" aria-label="解題紀錄"></nav>
+    </section>
+    <section class="live-only">
+      <h1 id="connection" role="status">準備中</h1>
+      <p id="connection-message"></p>
+      <dl>
+        <dt>電量</dt><dd id="battery">—</dd>
+        <dt>最近一步</dt><dd id="last-turn">—</dd>
+      </dl>
+      <button id="resynchronize" disabled>重新同步</button>
+      <p>畫面和手上的方塊不同時按，會改成方塊回報的樣子。</p>
+      <button id="mark-solved" disabled>設為已還原</button>
+      <p>方塊已還原，但同步後畫面仍不對時按。</p>
+    </section>
+  </aside>
+  <main>
+    <div id="cube"></div>
+    <button id="flip">上下翻轉</button>
+    <fieldset id="controls" class="replay-only" disabled>
+      <div class="readout"><span id="time">沒有可播放的紀錄</span><span id="turn"></span></div>
+      <div id="stage-list" class="stage-list" role="group" aria-label="各階段秒數，點選可跳到該階段"></div>
+      <p id="stage-message" class="stage-message" hidden>這筆沒有解完，無法拆解階段。</p>
+      <div class="legend"><span><i class="turning"></i>轉動</span><span><i class="paused"></i>停頓（0.8 秒以上）</span></div>
+      <div id="stage-bar" class="stage-bar" aria-hidden="true"></div>
+      <input id="timeline" type="range" step="1" aria-label="時間軸">
+      <div class="buttons">
+        <button id="restart">從頭播放</button>
+        <button id="previous">上一步</button>
+        <button id="play" class="primary">播放</button>
+        <button id="next">下一步</button>
+        <label>速度
+          <select id="speed">
+            <option value="0.5">0.5 倍</option>
+            <option value="1" selected>1 倍</option>
+            <option value="2">2 倍</option>
+            <option value="4">4 倍</option>
+          </select>
+        </label>
+      </div>
+    </fieldset>
+    <section id="solve-panel" class="live-only" data-phase="waiting">
+      <div class="solve-heading">
+        <h2 id="headline" role="status"></h2>
+        <button id="restart-solve" disabled>換一組打亂</button>
+      </div>
+      <p id="solve-notice" role="alert"></p>
+      <div class="scramble">
+        <strong id="next-turn"></strong>
+        <div>
+          <ol id="scramble-steps" aria-label="打亂步驟"></ol>
+          <p>拿法：白色朝上、綠色朝前</p>
+        </div>
+      </div>
+      <div id="timer">0.00</div>
+      <div id="result" hidden>
+        <div class="solve-heading">
+          <h2 id="result-summary"></h2>
+          <button id="open-replay">看重播</button>
+        </div>
+        <div id="result-stages" class="stage-list" role="group" aria-label="各階段秒數，點選可看該階段的重播"></div>
+        <p id="result-message" class="stage-message" hidden>無法拆解階段。</p>
+        <div class="legend"><span><i class="turning"></i>轉動</span><span><i class="paused"></i>停頓（0.8 秒以上）</span></div>
+        <div id="result-bar" class="stage-bar" aria-hidden="true"></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

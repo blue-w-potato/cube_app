@@ -1,0 +1,41 @@
+"""約定：即時的方塊來源要提供什麼、會通知什麼。
+
+核心只認識這份約定，不知道資料來自藍牙；換一種來源時，其他程式都不必改。
+"""
+from __future__ import annotations
+
+from enum import Enum
+from typing import Protocol
+
+
+class Connection(Enum):
+    IDLE = "idle"
+    SEARCHING = "searching"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    DISCONNECTED = "disconnected"
+
+
+class CubeListener(Protocol):
+    """想收到方塊消息的人要實作這些方法。呼叫可能來自其他執行緒。"""
+
+    def on_connection(self, connection: Connection, message: str) -> None:
+        """message 是給使用者看的說明，沒有要說的就是空字串。"""
+
+    def on_state(self, facelets: str) -> None:
+        """方塊目前的完整樣子。收到後，之前累積的轉動都不再重要。"""
+
+    def on_turn(self, notation: str, seconds: float) -> None:
+        """seconds：轉動發生的時刻，與 time.perf_counter() 同一個時鐘。"""
+
+    def on_battery(self, percent: int) -> None: ...
+
+
+class CubeSource(Protocol):
+    def start(self, listener: CubeListener) -> None:
+        """開始提供資料，立刻返回。已經開始時不做事。"""
+
+    def stop(self) -> None: ...
+
+    def request_state(self) -> None:
+        """請方塊回報目前的樣子，結果由 on_state 通知。"""

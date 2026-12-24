@@ -1,0 +1,353 @@
+"""開啟真正的視窗，檢查 3D 畫面與 Python 模型一致，以及每個控制項都有作用。
+
+會有一個視窗短暫出現，請不要在測試期間操作它。
+"""
+import time
+
+import pytest
+import webview
+
+from core.cube import Cube, parse_turn
+from core.cube_source import Connection
+from core.history import SolveHistory
+from core.listener_group import ListenerGroup
+from core.live_cube import LiveCube
+from core.session import SolveSession
+from core.solve import Solve
+from core.stages import split_stages
+from storage.solve_file import load_solves
+from tests.test_live_cube import FakeSource
+from tests.test_scramble import quarter_turns
+from tests.test_session import Player
+from ui.app_api import AppApi
+from ui.live_api import LiveApi
+from ui.replay_api import ReplayApi
+from ui.solve_api import SolveApi
+from ui.window import create_window
+
+
+def _build_api(solves, source):
+    """和 main.py 相同的組裝，但資料由測試決定，也不寫檔。"""
+    history, cube = SolveHistory(solves), LiveCube()
+    session = SolveSession(history.add)
+    return AppApi(
+        ReplayApi(history, ["第 2 行：測試用訊息"]),
+        LiveApi(cube, source, ListenerGroup(cube, session)),
+        SolveApi(session, history))
+
+
+@pytest.fixture(scope="module")
+def observed():
+    """pywebview 一個程序適合只啟動一次，所以一次收集完，再分開檢查。"""
+    from pathlib import Path
+    solves, _ = load_solves(Path(__file__).parent.parent / "sample_data" / "history.jsonl")
+    source = FakeSource()
+    unfinished = Solve(None, solves[0].scramble, solves[0].moves[:-1])
+    window = create_window(_build_api([*solves, unfinished], source))
+    result = {"solves": solves}
+
+    def collect():
+        try:
+            result.update(_collect(window, solves, source))
+        except Exception as error:
+            result["error"] = error
+        finally:
+            window.destroy()
+
+    webview.start(collect)
+    if "error" in result:
+        raise result["error"]
+    return result
+
+
+def _wait(window, expression, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if window.evaluate_js(expression):
+            return
+        time.sleep(0.05)
+    raise TimeoutError(f"{expression}；頁面狀態：{window.evaluate_js('document.readyState')}")
+
+
+def _collect(window, solves, source):
+    js = window.evaluate_js
+    _wait(window, "Boolean(window.app && window.app.replay.player.turnCount)")
+    data = {"rows": js("document.querySelectorAll('#solve-list button').length"),
+            "problems": js("document.querySelector('#problems').textContent")}
+
+    # 分批在網頁裡跑完再一次取回，省下逐筆跨語言等待的時間
+    data["facelets"] = []
+    counts = [len(solve.moves) for solve in solves]
+    for first in range(0, len(solves), 50):
+        ids = list(range(first, min(first + 50, len(solves))))
+        js(f"window.checked = null; (async () => {{ const batch = [];"
+           f" for (const id of {ids}) {{ await app.replay.selectSolve(id);"
+           f" const all = app.replay.player.turnCount, half = Math.floor(all / 2);"
+           f" batch.push([0, half, all, half].map(count => {{ app.replay.player.seekToTurn(count);"
+           f" return app.view.readStickers(); }})); }} window.checked = batch; }})(); null")
+        _wait(window, "window.checked !== null", timeout=20)
+        data["facelets"] += js("window.checked")
+    assert js("app.replay.player.turnCount") == counts[-1]
+
+    click = lambda selector: js(f"document.querySelector('{selector}').click()")
+    position = lambda: js("app.replay.player.position")
+    turns = lambda: js("app.replay.player.turnsDone")
+
+    click("#restart")
+    data["after_restart"] = (position(), js("app.replay.player.isPlaying"))
+    time.sleep(1)
+    click("#play")                                   # 從頭之後是播放中，按一下變暫停
+    paused_at = position()
+    time.sleep(0.3)
+    data["paused"] = (paused_at, position())
+
+    js("app.replay.player.seekToTurn(5)")
+    click("#next")
+    data["next"] = turns()
+    click("#previous")
+    data["previous"] = turns()
+
+    data["speeds"] = {}
+    for speed in ("0.5", "4"):
+        js(f"app.replay.player.seekToTurn(0); const s = document.querySelector('#speed');"
+           f" s.value = '{speed}'; s.dispatchEvent(new Event('change')); null")
+        # 時鐘用網頁自己的，避免跨語言呼叫的延遲影響量測
+        js("window.t0 = performance.now(); window.p0 = app.replay.player.position; app.replay.player.play(); null")
+        time.sleep(1)
+        data["speeds"][speed] = js(
+            "(app.replay.player.position - p0) / ((performance.now() - t0) / 1000)")
+        js("app.replay.player.pause()")
+
+    js("{ const t = document.querySelector('#timeline'); t.value = t.max;"
+       " t.dispatchEvent(new Event('input')); } null")
+    data["timeline_end"] = js("app.replay.player.turnsDone === app.replay.player.turnCount")
+
+    data["flip"] = [js("app.view.topColor")]
+    click("#flip")
+    data["flip"].append(js("app.view.topColor"))
+    data["stages"] = _collect_stages(js, window, solves)
+    data["live"] = _collect_live(js, window, solves[0], source)
+    data["solve"] = _collect_solve(js, window, source)
+    data["requests"] = js("performance.getEntriesByType('resource').map(e => e.name)")
+    return data
+
+
+def _collect_stages(js, window, solves):
+    """挑一筆七段都有的紀錄，逐一點擊每個階段；再選沒解完的那筆。"""
+    chosen = next(i for i, s in enumerate(solves) if all(x.end_turn > x.start_turn for x in split_stages(s)))
+    select = "window.ready = false; app.replay.selectSolve(%d).then(() => { window.ready = true; }); null"
+    js(select % chosen)
+    _wait(window, "window.ready")
+    cards = "[...document.querySelectorAll('#stage-list button')]"
+    result = {"chosen": chosen, "seconds": js(cards + ".map(c => c.querySelector('strong').textContent)")}
+    result["clicked"] = js(cards + """.map(card => { card.click(); return [
+        app.replay.player.turnsDone,
+        document.querySelector('#stage-list [aria-current="step"] span').textContent]; })""")
+    result["marks"] = js("document.querySelectorAll('#stage-bar .pause').length")
+
+    js(select % len(solves))
+    _wait(window, "window.ready")
+    result["unfinished"] = js("[document.querySelector('#stage-message').hidden,"
+                              " document.querySelectorAll('#stage-list button').length, app.replay.player.turnCount]")
+    return result
+
+
+def _collect_live(js, window, solve, source):
+    """切到即時連線，用假方塊送出真實紀錄裡的步驟。"""
+    text = lambda name: js(f"document.querySelector('#{name}').textContent")
+    waiting = "document.querySelector('#cube').classList.contains('waiting')"
+    caught_up = "app.live.follower.turnsDone === {0} && app.live.turns.length === {0}"
+    result = {"not_started": source.listener is None}
+    js("document.querySelector('[data-open=live]').click()")
+    _wait(window, "app.live.isActive")
+    deadline = time.monotonic() + 3
+    while source.listener is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    listener = source.listener
+
+    listener.on_connection(Connection.DISCONNECTED, "找不到方塊")
+    _wait(window, "document.querySelector('#connection-message').textContent === '找不到方塊'")
+    result["waiting_before"] = js(waiting)
+
+    listener.on_state(solve.scramble)
+    listener.on_battery(77)
+    listener.on_connection(Connection.CONNECTED, "")
+    _wait(window, f"!{waiting}")
+    result["start"] = js("app.view.readStickers()")
+
+    # 每秒 20 步，比人手還快
+    started = time.monotonic()
+    for index, move in enumerate(solve.moves):
+        time.sleep(max(0, started + index * 0.05 - time.monotonic()))
+        listener.on_turn(move.notation, move.seconds)
+    sent = time.monotonic()
+    _wait(window, caught_up.format(len(solve.moves)))
+    result["lag"] = time.monotonic() - sent
+    result["end"] = js("app.view.readStickers()")
+    result["texts"] = [text("connection"), text("battery"), text("last-turn"), text("connection-message")]
+
+    js("document.querySelector('#resynchronize').click()")
+    js("document.querySelector('#mark-solved').click()")
+    _wait(window, caught_up.format(0))
+    result["marked"] = js("app.view.readStickers()")
+    result["state_requests"] = source.state_requests
+
+    # 切回重播，即時方塊在背景轉了一步，再切回來
+    js("document.querySelector('[data-open=replay]').click()")
+    result["replay_again"] = js("(app.replay.player.seekToTurn(0), app.view.readStickers())")
+    listener.on_turn("R", 1)
+    js("document.querySelector('[data-open=live]').click()")
+    _wait(window, caught_up.format(1))
+    result["live_again"] = js("app.view.readStickers()")
+
+    listener.on_connection(Connection.DISCONNECTED, "連線中斷")
+    _wait(window, waiting)
+    js("document.querySelector('[data-open=replay]').click()")
+    result["waiting_in_replay"] = js(waiting)
+    return result
+
+
+def _collect_solve(js, window, source):
+    """用假方塊在畫面上走完一次：轉錯、修正、打亂、計時、結果、打開重播。"""
+    text = lambda name: js(f"document.querySelector('#{name}').textContent")
+    phase = "document.querySelector('#solve-panel').dataset.phase === '{}'"
+    js("document.querySelector('[data-open=live]').click()")
+    player, result = Player(), {}
+    player.session = source.listener
+    player.connect()
+    source.listener.on_connection(Connection.CONNECTED, "")
+    _wait(window, phase.format("scrambling") + " && app.view.topColor === 'U'")
+    result["steps"] = js("document.querySelectorAll('#scramble-steps li').length")
+
+    first = text("next-turn")
+    wrong = "F" if first[0] not in "FB" else "R"
+    player.turn(wrong)
+    _wait(window, f"document.querySelector('#next-turn').textContent === \"{wrong}'\"")
+    result["correction"] = text("headline")
+    player.turn(wrong + "'")
+    _wait(window, f"document.querySelector('#next-turn').textContent === \"{first}\"")
+
+    for step in js("[...document.querySelectorAll('#scramble-steps li')].map(item => item.textContent)"):
+        for turn in quarter_turns(step):
+            player.turn(turn)
+    _wait(window, phase.format("ready") + " && app.view.topColor === 'D'")
+    result["button"] = text("restart-solve")
+    player.time = time.perf_counter()              # 畫面上的計時和真實時鐘相比
+    player.undo_all(keep=len(player.turned) - 1)
+    _wait(window, phase.format("solving"))
+    time.sleep(0.3)
+    result["timer"] = (float(text("timer")), time.perf_counter() - player.time)
+    player.undo_all()
+    _wait(window, "!document.querySelector('#result').hidden && " + phase.format("scrambling"))
+    result["summary"] = text("result-summary")
+
+    # 選最後一個沒跳過的階段，確認真的跳到中間而不是開頭
+    pick = "[...document.querySelectorAll('#result-stages button')].filter(card => !card.disabled).at(-1)"
+    js(f"window.picked = {pick}.querySelector('span').textContent; {pick}.click(); null")
+    _wait(window, "app.replay.isActive && app.replay.player.turnsDone > 0")
+    result["replay"] = js("[window.picked, document.querySelector('#stage-list [aria-current=step] span').textContent,"
+                          " document.querySelectorAll('#solve-list button').length,"
+                          " document.querySelector('#solve-list button').getAttribute('aria-pressed')]")
+    return result
+
+
+def _as_set(drawn):
+    return {(tuple(s["position"]), tuple(s["normal"]), s["color"]) for s in drawn}
+
+
+def test_live_cube_follows_every_turn(observed):
+    live, solve = observed["live"], observed["solves"][0]
+    turned = Cube()
+    turned.turn(parse_turn("R"))
+    assert _as_set(live["start"]) == set(Cube(solve.scramble).stickers())
+    assert _as_set(live["end"]) == set(Cube().stickers())
+    assert _as_set(live["marked"]) == set(Cube().stickers())
+    assert _as_set(live["live_again"]) == set(turned.stickers())
+    assert live["lag"] < 0.5
+
+
+def test_live_status_and_buttons(observed):
+    live, solve = observed["live"], observed["solves"][0]
+    assert live["not_started"]                     # 沒切過去就不碰藍牙
+    assert live["waiting_before"] and not live["waiting_in_replay"]
+    assert live["texts"] == ["已連線", "77%", solve.moves[-1].notation, ""]
+    assert live["state_requests"] == 1
+
+
+def test_replay_still_works_after_live(observed):
+    unfinished = observed["solves"][0]             # 最後選的是沒解完的那筆，打亂狀態相同
+    assert _as_set(observed["live"]["replay_again"]) == set(Cube(unfinished.scramble).stickers())
+
+
+def test_every_solve_is_drawn_like_the_python_model(observed):
+    for solve, (start, middle, end, back) in zip(observed["solves"], observed["facelets"], strict=True):
+        cube, expected = Cube(solve.scramble), {0: solve.scramble}
+        for count, move in enumerate(solve.moves, 1):
+            cube.turn(parse_turn(move.notation))
+            expected[count] = cube.facelets()
+        half = len(solve.moves) // 2
+        for count, drawn in ((0, start), (half, middle), (len(solve.moves), end), (half, back)):
+            stickers = {(tuple(s["position"]), tuple(s["normal"]), s["color"]) for s in drawn}
+            assert stickers == set(Cube(expected[count]).stickers())
+
+
+def test_history_and_problems_are_shown(observed):
+    assert observed["rows"] == 340          # 含一筆沒解完的
+    assert "第 2 行" in observed["problems"]
+
+
+def test_play_and_pause(observed):
+    position, playing = observed["after_restart"]
+    assert playing and position < 0.5
+    before, after = observed["paused"]
+    assert before > 0.3 and before == after
+
+
+def test_step_buttons(observed):
+    assert (observed["next"], observed["previous"]) == (6, 5)
+
+
+def test_speed_changes_playback_rate(observed):
+    assert observed["speeds"]["0.5"] == pytest.approx(0.5, rel=0.15)
+    assert observed["speeds"]["4"] == pytest.approx(4, rel=0.15)
+
+
+def test_timeline_and_flip(observed):
+    assert observed["timeline_end"]
+    assert observed["flip"] == ["D", "U"]
+
+
+def test_nothing_is_loaded_from_the_internet(observed):
+    assert observed["requests"]
+    assert all(url.startswith("http://127.0.0.1:") for url in observed["requests"])
+
+
+def test_stage_panel_matches_the_analysis(observed):
+    shown = observed["stages"]
+    solve = observed["solves"][shown["chosen"]]
+    stages = split_stages(solve)
+    assert shown["seconds"] == [f"{stage.seconds:.2f}" for stage in stages]
+    assert shown["clicked"] == [[stage.start_turn, stage.name] for stage in stages]
+    assert shown["marks"] == len(solve.pauses)
+
+
+def test_unfinished_solve_shows_a_message_and_still_replays(observed):
+    message_hidden, cards, turn_count = observed["stages"]["unfinished"]
+    assert not message_hidden and cards == 0
+    assert turn_count == len(observed["solves"][0].moves) - 1
+
+
+def test_solving_on_screen(observed):
+    shown = observed["solve"]
+    assert shown["steps"] == 20
+    assert "轉錯" in shown["correction"]
+    assert shown["button"] == "取消本次"
+    on_screen, actual = shown["timer"]
+    assert on_screen == pytest.approx(actual, abs=0.6)
+    assert "步" in shown["summary"] and "秒" in shown["summary"]
+
+
+def test_clicking_a_result_stage_opens_that_replay(observed):
+    picked, current, rows, newest_is_selected = observed["solve"]["replay"]
+    assert picked == current
+    assert rows == 341 and newest_is_selected == "true"
