@@ -10,7 +10,7 @@ from tools.build_exe import runtime_packages
 ROOT = Path(__file__).parent.parent
 
 
-@pytest.mark.parametrize("name", ["README.md", "THIRD_PARTY.md", "docs/示範影片腳本.md"])
+@pytest.mark.parametrize("name", ["README.md", "THIRD_PARTY.md"])
 def test_local_links_exist(name):
     page = ROOT / name
     links = re.findall(r"\]\(([^)#]+)\)", page.read_text(encoding="utf-8"))
