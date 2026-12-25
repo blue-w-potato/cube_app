@@ -43,6 +43,11 @@ class Solve:
         return self.moves[-1].seconds
 
     @property
+    def tps(self) -> float | None:
+        """每秒幾步。只有一步時沒有經過時間，算不出來。"""
+        return len(self.moves) / self.seconds if self.seconds else None
+
+    @property
     def pauses(self) -> tuple[Pause, ...]:
         """每次停頓。由步驟時間計算而不存檔，門檻改變時舊紀錄才會一致。"""
         return tuple(gap for gap in self._gaps() if gap.seconds >= PAUSE_SECONDS - _FLOAT_TOLERANCE)

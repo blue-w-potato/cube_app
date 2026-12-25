@@ -17,7 +17,7 @@ class ReplayApi:
     def get_history(self) -> dict:
         """清單用的摘要，最新的在前，沒有日期的放最後。"""
         newest_first = sorted(
-            enumerate(self._history.solves),
+            self._history.items,
             key=lambda item: item[1].solved_at.timestamp() if item[1].solved_at else float("-inf"),
             reverse=True,
         )
@@ -27,7 +27,7 @@ class ReplayApi:
         }
 
     def get_replay(self, solve_id: int) -> dict:
-        solve = self._history.solves[solve_id]
+        solve = self._history.get(solve_id)
         return {
             "stickers": stickers_payload(solve.scramble),
             "turns": [_turn(move) for move in solve.moves],
@@ -43,6 +43,7 @@ def _summary(solve_id: int, solve: Solve) -> dict:
         "seconds": solve.seconds,
         "moveCount": len(solve.moves),
         "pauseCount": len(solve.pauses),
+        "tps": solve.tps,
     }
 
 

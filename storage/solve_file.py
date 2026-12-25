@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 
 from core.cube import Cube, parse_turn
 from core.solve import Solve, TimedMove
+
+_write_lock = Lock()      # 存檔在藍牙執行緒、刪除在畫面執行緒；同時改檔案會互相蓋掉
 
 
 def load_solves(path: Path) -> tuple[list[Solve], list[str]]:
@@ -38,9 +42,36 @@ def append_solve(path: Path, solve: Solve) -> None:
         "move_log": [[move.notation, move.seconds] for move in solve.moves],
         "scramble": solve.scramble,
     }
+    with _write_lock:
+        _append_line(path, json.dumps(record, ensure_ascii=False))
+
+
+def delete_solve(path: Path, solve: Solve) -> None:
+    """刪除一筆，並把它留在同資料夾的 deleted.jsonl。檔案裡沒有這筆時什麼都不做。"""
+    with _write_lock:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        index = next((index for index, line in enumerate(lines) if _is_same(line, solve)), None)
+        if index is None:
+            return
+        deleted = lines.pop(index)
+        # 先寫好新的內容再一次取代，中途失敗時原本的檔案還是完整的
+        replacement = path.with_suffix(".tmp")
+        replacement.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
+        _append_line(path.with_name("deleted.jsonl"), deleted)
+        os.replace(replacement, path)
+
+
+def _append_line(path: Path, line: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as file:
-        file.write(json.dumps(record, ensure_ascii=False) + "\n")
+        file.write(line + "\n")
+
+
+def _is_same(line: str, solve: Solve) -> bool:
+    try:
+        return _parse_solve(line) == solve
+    except (ValueError, TypeError, KeyError):
+        return False                                   # 讀不懂的行原樣保留
 
 
 def _parse_solve(line: str) -> Solve:

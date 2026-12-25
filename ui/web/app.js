@@ -4,6 +4,7 @@ import { CubeView } from "./cube_view.js";
 import { LiveScreen } from "./live_screen.js";
 import { ReplayScreen } from "./replay_screen.js";
 import { SolvePanel } from "./solve_panel.js";
+import { StatisticsPanel } from "./statistics_panel.js";
 
 async function start() {
   const { api } = window.pywebview;
@@ -11,11 +12,17 @@ async function start() {
   const showOnTop = (color) => { if (view.topColor !== color) view.flip(); };
   document.getElementById("flip").addEventListener("click", () => view.flip());
 
-  const replay = new ReplayScreen(view, api.replay);
+  const statistics = new StatisticsPanel(api.records, (id) => open("replay", id));
+  const replay = new ReplayScreen(
+    view, { replayApi: api.replay, recordsApi: api.records }, () => statistics.refresh());
   const solvePanel = new SolvePanel({ solveApi: api.solve, replayApi: api.replay }, {
     // 打亂的記號以白色朝上為準；解題時十字在白色面，要黃色朝上才看得到最後一層
     onPhase: (phase) => { if (screens.live.isActive) showOnTop(topColorFor(phase)); },
-    onFinished: () => replay.markOutdated(),
+    onFinished: async (id) => {
+      replay.markOutdated();
+      await statistics.refresh();
+      return statistics.bestId === id && statistics.count > 1;
+    },
     onOpenReplay: async (id, turnCount) => {
       await open("replay", id);
       replay.player.seekToTurn(turnCount);
@@ -33,7 +40,9 @@ async function start() {
   }
   tabs.forEach((tab) => tab.addEventListener("click", () => open(tab.dataset.open)));
 
-  await open("replay");
+  document.getElementById("start-solving").addEventListener("click", () => open("live"));
+
+  await Promise.all([open("replay"), statistics.refresh()]);
   window.app = { view, solvePanel, ...screens };   // 給自動測試使用
 }
 

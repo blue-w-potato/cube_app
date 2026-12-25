@@ -26,5 +26,5 @@ class SolveApi:
             "isCorrection": progress.is_correction,
             "elapsedSeconds": 0 if started_at is None else max(0, time.perf_counter() - started_at),
             "notice": progress.notice,
-            "lastSolveId": self._history.id_of(last_solve) if last_solve else None,
+            "lastSolveId": self._history.id_of(last_solve) if last_solve else None,      # 刪除後也是 None
         }

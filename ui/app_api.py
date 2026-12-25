@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ui.live_api import LiveApi
+from ui.records_api import RecordsApi
 from ui.replay_api import ReplayApi
 from ui.solve_api import SolveApi
 
@@ -13,3 +14,4 @@ class AppApi:
     replay: ReplayApi
     live: LiveApi
     solve: SolveApi
+    records: RecordsApi

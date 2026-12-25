@@ -14,6 +14,17 @@
       <button data-open="replay">歷史重播</button>
       <button data-open="live">即時解題</button>
     </nav>
+    <section id="statistics" aria-label="統計">
+      <dl>
+        <div><dt>歷史最快</dt><dd><button id="best" title="看這次的重播" disabled>—</button></dd></div>
+        <div><dt>總平均</dt><dd id="mean">—</dd></div>
+        <div><dt>平均 TPS</dt><dd id="tps">—</dd></div>
+      </dl>
+      <table>
+        <thead><tr><td></td><th scope="col">目前</th><th scope="col">最佳</th></tr></thead>
+        <tbody id="averages"></tbody>
+      </table>
+    </section>
     <section class="replay-only">
       <header><h1>解題紀錄</h1><span id="solve-count"></span></header>
       <p id="problems" role="status"></p>
@@ -34,6 +45,11 @@
   </aside>
   <main>
     <div id="cube"></div>
+    <div id="empty" class="replay-only">
+      <h2>還沒有解題紀錄</h2>
+      <p>連上智慧方塊解一次，就能在這裡看 3D 重播和各階段的診斷。</p>
+      <button id="start-solving" class="primary">開始解題</button>
+    </div>
     <button id="flip">上下翻轉</button>
     <fieldset id="controls" class="replay-only" disabled>
       <div class="readout"><span id="time">沒有可播放的紀錄</span><span id="turn"></span></div>
@@ -55,6 +71,7 @@
             <option value="4">4 倍</option>
           </select>
         </label>
+        <button id="delete-solve" class="danger">刪除這筆</button>
       </div>
     </fieldset>
     <section id="solve-panel" class="live-only" data-phase="waiting">
@@ -73,7 +90,7 @@
       <div id="timer">0.00</div>
       <div id="result" hidden>
         <div class="solve-heading">
-          <h2 id="result-summary"></h2>
+          <h2><span id="result-summary"></span><strong id="new-best" hidden>歷史最快！</strong></h2>
           <button id="open-replay">看重播</button>
         </div>
         <div id="result-stages" class="stage-list" role="group" aria-label="各階段秒數，點選可看該階段的重播"></div>
@@ -83,5 +100,14 @@
       </div>
     </section>
   </main>
+  <dialog id="delete-dialog" aria-labelledby="delete-question">
+    <h2 id="delete-question"></h2>
+    <p>統計會重新計算。這筆會移到紀錄資料夾裡的 deleted.jsonl。</p>
+    <p id="delete-error" class="warning" role="alert"></p>
+    <div class="buttons">
+      <button id="cancel-delete">取消</button>
+      <button id="confirm-delete" class="danger">刪除</button>
+    </div>
+  </dialog>
 </body>
 </html>

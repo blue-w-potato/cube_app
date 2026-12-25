@@ -1,0 +1,26 @@
+智慧方塊解題診斷器
+
+【開啟】
+解壓縮整個資料夾後，點兩下 CubeApp.exe。
+CubeApp.exe 要和 _internal 資料夾放在一起，不能單獨搬走。
+
+第一次開啟時，Windows 可能顯示「Windows 已保護您的電腦」，因為這個程式沒有購買數位簽章。
+確認檔案是從下面的網址下載的，再選「其他資訊」→「仍要執行」。
+
+【開始使用】
+需要智慧方塊，目前只支援威龍 WCU_MY32。
+打開電腦的藍牙，轉一下方塊讓它醒來，再按「開始解題」。
+剛開始沒有任何紀錄，解完第一次就會出現。
+
+【個人紀錄】
+存在 %LOCALAPPDATA%\CubeApp\solves.jsonl，換新版或刪除程式都不會影響它。
+在程式裡刪除的紀錄會移到同一個資料夾的 deleted.jsonl。
+
+【需要】
+Windows 10 或 11（64 位元），以及 Microsoft Edge WebView2 Runtime。
+Windows 11 已內建；如果開啟後沒有畫面，請到 Microsoft 網站安裝它。
+
+【授權】
+本程式採用 GPLv3，不提供任何擔保。
+原始碼：https://github.com/blue-w-potato/cube_app
+授權全文與第三方套件的授權在 licenses 資料夾。
