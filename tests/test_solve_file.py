@@ -2,8 +2,10 @@ import json
 
 import pytest
 
-from core.cube import SOLVED_FACELETS, Cube, parse_turn
-from storage.solve_file import append_solve, load_solves
+from core.cube import SOLVED_FACELETS
+from storage import solve_file
+from storage.solve_file import append_solve, delete_solve, load_solves
+from tests.simulated_solves import simulated_solves
 
 GOOD = {
     "wall_time": "2026-12-03T10:23:30", "seconds": 1.0, "moves": 2, "pauses": [99],
@@ -45,9 +47,9 @@ def test_bad_line_is_skipped_and_reported(tmp_path, bad_line):
     assert len(problems) == 1 and "第 2 行" in problems[0]
 
 
-def test_appended_solves_can_be_loaded_again(tmp_path, sample_path):
+def test_appended_solves_can_be_loaded_again(tmp_path):
     path = tmp_path / "新資料夾" / "solves.jsonl"
-    originals = load_solves(sample_path)[0][:3]
+    originals = simulated_solves(3)
     for solve in originals:
         append_solve(path, solve)
     assert load_solves(path) == (originals, [])
@@ -58,12 +60,52 @@ def test_missing_file_is_reported(tmp_path):
     assert solves == [] and len(problems) == 1
 
 
-def test_all_sample_solves_end_solved(sample_path):
-    solves, problems = load_solves(sample_path)
-    assert (len(solves), problems) == (339, [])
-    for solve in solves:
-        cube = Cube(solve.scramble)
-        for move in solve.moves:
-            assert not cube.is_solved()        # 還原前不該提早還原
-            cube.turn(parse_turn(move.notation))
-        assert cube.is_solved()
+@pytest.fixture
+def three(tmp_path):
+    """三筆紀錄，中間夾一行讀不懂的內容。"""
+    path, solves = tmp_path / "solves.jsonl", simulated_solves(3)
+    append_solve(path, solves[0])
+    with path.open("a", encoding="utf-8") as file:
+        file.write("讀不懂的一行\n")
+    append_solve(path, solves[1])
+    append_solve(path, solves[2])
+    return path, solves
+
+
+def test_delete_removes_one_line_and_keeps_a_backup(three):
+    path, solves = three
+    before = path.read_text(encoding="utf-8").splitlines()
+    delete_solve(path, solves[1])
+    assert path.read_text(encoding="utf-8").splitlines() == [before[0], before[1], before[3]]
+    delete_solve(path, solves[0])
+    assert load_solves(path.with_name("deleted.jsonl")) == ([solves[1], solves[0]], [])
+    append_solve(path, solves[0])                    # 刪除之後還能正常存檔
+    assert load_solves(path)[0] == [solves[2], solves[0]]
+
+
+def test_deleting_one_of_two_identical_records_keeps_the_other(tmp_path):
+    path, solve = tmp_path / "solves.jsonl", simulated_solves(1)[0]
+    append_solve(path, solve)
+    append_solve(path, solve)
+    delete_solve(path, solve)
+    assert load_solves(path)[0] == [solve]
+
+
+def test_deleting_a_record_that_was_never_saved_changes_nothing(three, tmp_path):
+    path, _ = three
+    before = path.read_bytes()
+    delete_solve(path, simulated_solves(1, seed=9)[0])
+    delete_solve(tmp_path / "沒有.jsonl", simulated_solves(1)[0])
+    assert path.read_bytes() == before and not path.with_name("deleted.jsonl").exists()
+
+
+def test_interrupted_delete_leaves_the_file_untouched(three, monkeypatch):
+    path, solves = three
+    before = path.read_bytes()
+
+    def fail(*args):
+        raise OSError("被中斷")
+    monkeypatch.setattr(solve_file.os, "replace", fail)
+    with pytest.raises(OSError):
+        delete_solve(path, solves[1])
+    assert path.read_bytes() == before

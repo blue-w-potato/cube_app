@@ -1,25 +1,12 @@
 import pytest
 
-from core.cube import Cube, Turn, parse_turn
-from core.solve import Solve, TimedMove
+from core.solve import Solve
 from core.stages import STAGE_NAMES, split_stages
-from storage.solve_file import load_solves
+from tests.simulated_solves import SUNE, T_PERM, simulated_solves, solve_by
 
 # 底面是 D 的已知解法，各段分別完成一個階段
 CROSS = ["F2"]                                  # 補好一條邊，同時還原旁邊兩組
 LAST_PAIR = ["R", "U", "R'"]
-SUNE = ["R", "U", "R'", "U", "R", "U2", "R'"]   # 一個 OLL 公式
-T_PERM = ["R", "U", "R'", "U'", "R'", "F", "R2", "U'", "R'", "U'", "R", "U", "R'", "F'"]
-
-
-def solve_by(moves, times=None):
-    """倒著轉解法，得到剛好能被這串步驟解開的起始狀態。"""
-    cube = Cube()
-    for notation in reversed(moves):
-        turn = parse_turn(notation)
-        cube.turn(Turn(turn.axis, turn.layers, -turn.quarter_turns))
-    times = times or range(len(moves))
-    return Solve(None, cube.facelets(), tuple(map(TimedMove, moves, times)))
 
 
 def ends(solve):
@@ -67,11 +54,11 @@ def test_unfinished_solve_has_no_stages():
     assert split_stages(Solve(None, solve.scramble, solve.moves[:-1])) == ()
 
 
-def test_all_sample_solves_add_up(sample_path):
-    solves, _ = load_solves(sample_path)
-    for solve in solves:
+def test_stages_of_whole_solves_add_up():
+    for solve in simulated_solves(60):
         stages = split_stages(solve)
         assert tuple(stage.name for stage in stages) == STAGE_NAMES
+        assert all(stage.end_turn > stage.start_turn for stage in stages)
         assert stages[0].start_turn == 0 and stages[-1].end_turn == len(solve.moves)
         assert all(a.end_turn == b.start_turn for a, b in zip(stages, stages[1:]))
         assert sum(s.seconds for s in stages) == pytest.approx(solve.seconds)

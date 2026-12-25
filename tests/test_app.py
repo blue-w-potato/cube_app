@@ -1,6 +1,6 @@
 """把 main.py 實際的組裝接上假方塊，走完整個流程（不開視窗）。"""
 from core.cube_source import Connection
-from main import SAMPLE_HISTORY, build_api
+from main import build_api
 from storage.solve_file import load_solves
 from tests.test_live_cube import FakeSource
 from tests.test_session import Player
@@ -17,24 +17,37 @@ def play_one_solve(api, source):
     player.undo_all()
 
 
+def test_starts_empty(tmp_path):
+    api = build_api(FakeSource(), tmp_path / "solves.jsonl")
+    assert api.replay.get_history() == {"solves": [], "problems": []}
+    assert api.records.get_statistics()["count"] == 0
+
+
 def test_solve_is_saved_listed_and_still_there_after_restart(tmp_path):
-    before = SAMPLE_HISTORY.read_bytes()
     path, source = tmp_path / "user_data" / "solves.jsonl", FakeSource()
     api = build_api(source, path)
-    assert len(api.replay.get_history()["solves"]) == 339 and api.replay.get_history()["problems"] == []
     api.live.connect()
     play_one_solve(api, source)
 
     last_id = api.solve.get_progress()["lastSolveId"]
-    newest = api.replay.get_history()["solves"][0]
-    assert last_id == newest["id"] == 339
+    [newest] = api.replay.get_history()["solves"]
+    assert last_id == newest["id"] == api.records.get_statistics()["best"]["id"]
     assert len(api.replay.get_replay(last_id)["stages"]) == 7
-    assert len(load_solves(path)[0]) == 1
+    assert build_api(FakeSource(), path).replay.get_history()["solves"] == [newest]
 
-    reopened = build_api(FakeSource(), path).replay.get_history()
-    assert len(reopened["solves"]) == 340
-    assert {**reopened["solves"][0], "id": 0} == {**newest, "id": 0}
-    assert SAMPLE_HISTORY.read_bytes() == before
+
+def test_deleted_solve_is_gone_after_restart(tmp_path):
+    path, source = tmp_path / "solves.jsonl", FakeSource()
+    api = build_api(source, path)
+    api.live.connect()
+    play_one_solve(api, source)
+    play_one_solve(api, source)
+    last_id = api.solve.get_progress()["lastSolveId"]
+    assert api.records.delete(last_id) == ""
+    assert api.solve.get_progress()["lastSolveId"] is None
+    for current in (api, build_api(FakeSource(), path)):
+        assert current.records.get_statistics()["count"] == 1
+    assert len(load_solves(path.with_name("deleted.jsonl"))[0]) == 1
 
 
 def test_cancel_saves_nothing(tmp_path):

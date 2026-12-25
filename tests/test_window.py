@@ -15,12 +15,14 @@ from core.live_cube import LiveCube
 from core.session import SolveSession
 from core.solve import Solve
 from core.stages import split_stages
-from storage.solve_file import load_solves
+from core.statistics import summarize
+from tests.simulated_solves import simulated_solves
 from tests.test_live_cube import FakeSource
 from tests.test_scramble import quarter_turns
 from tests.test_session import Player
 from ui.app_api import AppApi
 from ui.live_api import LiveApi
+from ui.records_api import RecordsApi
 from ui.replay_api import ReplayApi
 from ui.solve_api import SolveApi
 from ui.window import create_window
@@ -33,14 +35,14 @@ def _build_api(solves, source):
     return AppApi(
         ReplayApi(history, ["第 2 行：測試用訊息"]),
         LiveApi(cube, source, ListenerGroup(cube, session)),
-        SolveApi(session, history))
+        SolveApi(session, history),
+        RecordsApi(history, lambda solve: None))
 
 
 @pytest.fixture(scope="module")
 def observed():
     """pywebview 一個程序適合只啟動一次，所以一次收集完，再分開檢查。"""
-    from pathlib import Path
-    solves, _ = load_solves(Path(__file__).parent.parent / "sample_data" / "history.jsonl")
+    solves = simulated_solves(60)
     source = FakeSource()
     unfinished = Solve(None, solves[0].scramble, solves[0].moves[:-1])
     window = create_window(_build_api([*solves, unfinished], source))
@@ -72,7 +74,7 @@ def _wait(window, expression, timeout=8):
 def _collect(window, solves, source):
     js = window.evaluate_js
     _wait(window, "Boolean(window.app && window.app.replay.player.turnCount)")
-    data = {"rows": js("document.querySelectorAll('#solve-list button').length"),
+    data = {"rows": js(_ROWS), "statistics": js(_STATISTICS),
             "problems": js("document.querySelector('#problems').textContent")}
 
     # 分批在網頁裡跑完再一次取回，省下逐筆跨語言等待的時間
@@ -128,6 +130,7 @@ def _collect(window, solves, source):
     data["stages"] = _collect_stages(js, window, solves)
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source)
+    data["delete"] = _collect_delete(js, window)
     data["requests"] = js("performance.getEntriesByType('resource').map(e => e.name)")
     return data
 
@@ -211,12 +214,15 @@ def _collect_solve(js, window, source):
     """用假方塊在畫面上走完一次：轉錯、修正、打亂、計時、結果、打開重播。"""
     text = lambda name: js(f"document.querySelector('#{name}').textContent")
     phase = "document.querySelector('#solve-panel').dataset.phase === '{}'"
-    js("document.querySelector('[data-open=live]').click()")
+    steps = "document.querySelector('#scramble-steps').dataset.steps"
     player, result = Player(), {}
     player.session = source.listener
     player.connect()
     source.listener.on_connection(Connection.CONNECTED, "")
-    _wait(window, phase.format("scrambling") + " && app.view.topColor === 'U'")
+    time.sleep(0.1)                                # 讓前一段測試的最後一次更新先結束
+    js(f"{steps} = ''")                            # 清掉舊的打亂，才不會把它當成新的
+    js("document.querySelector('[data-open=live]').click()")
+    _wait(window, f"{steps} !== '' && " + phase.format("scrambling") + " && app.view.topColor === 'U'")
     result["steps"] = js("document.querySelectorAll('#scramble-steps li').length")
 
     first = text("next-turn")
@@ -240,6 +246,8 @@ def _collect_solve(js, window, source):
     player.undo_all()
     _wait(window, "!document.querySelector('#result').hidden && " + phase.format("scrambling"))
     result["summary"] = text("result-summary")
+    result["new_best"] = not js("document.querySelector('#new-best').hidden")
+    result["best"] = text("best")
 
     # 選最後一個沒跳過的階段，確認真的跳到中間而不是開頭
     pick = "[...document.querySelectorAll('#result-stages button')].filter(card => !card.disabled).at(-1)"
@@ -248,6 +256,59 @@ def _collect_solve(js, window, source):
     result["replay"] = js("[window.picked, document.querySelector('#stage-list [aria-current=step] span').textContent,"
                           " document.querySelectorAll('#solve-list button').length,"
                           " document.querySelector('#solve-list button').getAttribute('aria-pressed')]")
+    return result
+
+
+_ROWS = "document.querySelectorAll('#solve-list button').length"
+_STATISTICS = """[...document.querySelectorAll('#best, #mean, #tps, #averages td')].map(item => item.textContent)"""
+
+
+def _collect_delete(js, window):
+    """點歷史最快、取消刪除、刪除，最後刪到一筆都不剩。"""
+    text = lambda name: js(f"document.querySelector('#{name}').textContent")
+    click = lambda name: js(f"document.querySelector('#{name}').click()")
+    selected = "document.querySelector('#solve-list [aria-pressed=true] strong').textContent"
+    result = {}
+    best = text("best")
+    click("best")
+    _wait(window, f"{selected} === '{best} 秒'")
+    result["best_is_selected"] = True
+
+    click("delete-solve")
+    result["question"] = (best, text("delete-question"))
+    click("cancel-delete")
+    result["after_cancel"] = js(_ROWS)
+    click("delete-solve")
+    click("confirm-delete")
+    _wait(window, f"{_ROWS} === {result['after_cancel'] - 1} && {selected} !== '{best} 秒'")
+    _wait(window, f"document.querySelector('#best').textContent !== '{best}'")
+    result["closed"] = not js("document.querySelector('#delete-dialog').open")
+
+    # 同一瞬間連點兩筆，後點的那筆還在載入時就按刪除
+    js("""{ const rows = document.querySelectorAll('#solve-list button');
+          window.wanted = rows[3].querySelector('strong').textContent;
+          rows[2].click(); rows[3].click();
+          document.querySelector('#delete-solve').click(); } null""")
+    result["while_loading"] = (js("window.wanted"), text("delete-question"))
+    click("cancel-delete")
+
+    js("""window.emptied = false; (async () => {
+        while (document.querySelectorAll('#solve-list button').length) {
+          const rows = document.querySelectorAll('#solve-list button').length;
+          document.querySelector('#delete-solve').click();
+          document.querySelector('#confirm-delete').click();
+          while (document.querySelectorAll('#solve-list button').length === rows
+                 || document.querySelector('#delete-dialog').open) await new Promise(r => setTimeout(r, 5));
+          await new Promise(r => setTimeout(r, 20));
+        }
+        window.emptied = true; })(); null""")
+    _wait(window, "window.emptied && document.querySelector('#best').disabled", timeout=20)
+    shown = "['#empty', '#cube', '#controls'].map(name => getComputedStyle(document.querySelector(name)).display !== 'none')"
+    result["empty"] = (js(shown), js(_STATISTICS))
+    click("start-solving")
+    _wait(window, "app.live.isActive")
+    result["live_after_empty"] = js(shown)
+    result["old_result_hidden"] = js("document.querySelector('#result').hidden")
     return result
 
 
@@ -292,7 +353,7 @@ def test_every_solve_is_drawn_like_the_python_model(observed):
 
 
 def test_history_and_problems_are_shown(observed):
-    assert observed["rows"] == 340          # 含一筆沒解完的
+    assert observed["rows"] == 61          # 含一筆沒解完的
     assert "第 2 行" in observed["problems"]
 
 
@@ -350,4 +411,41 @@ def test_solving_on_screen(observed):
 def test_clicking_a_result_stage_opens_that_replay(observed):
     picked, current, rows, newest_is_selected = observed["solve"]["replay"]
     assert picked == current
-    assert rows == 341 and newest_is_selected == "true"
+    assert rows == 62 and newest_is_selected == "true"
+
+
+def test_statistics_match_python(observed):
+    solves = observed["solves"]
+    unfinished = Solve(None, solves[0].scramble, solves[0].moves[:-1])
+    expected = summarize([*solves, unfinished])
+    numbers = [expected.best.seconds, expected.mean, expected.tps]
+    numbers += [value for item in expected.averages for value in (item.current, item.best)]
+    assert observed["statistics"] == ["—" if value is None else f"{value:.2f}" for value in numbers]
+    assert observed["statistics"][-2:] == ["—", "—"]          # 61 筆還沒有 AO100
+
+
+def test_statistics_update_after_a_solve(observed):
+    shown = observed["solve"]
+    fastest_before = min(solve.seconds for solve in observed["solves"])
+    seconds = float(shown["summary"].split()[1])
+    assert "TPS" in shown["summary"]
+    assert shown["new_best"] == (seconds < fastest_before)
+    assert float(shown["best"]) == pytest.approx(min(seconds, fastest_before), abs=0.01)
+
+
+def test_deleting_asks_first_and_updates_everything(observed):
+    shown = observed["delete"]
+    best, question = shown["question"]
+    assert best in question
+    wanted, asked = shown["while_loading"]
+    assert wanted in asked
+    assert shown["after_cancel"] == 62 and shown["closed"] and shown["best_is_selected"]
+
+
+def test_empty_screen_guides_the_user(observed):
+    shown = observed["delete"]
+    visible, statistics = shown["empty"]
+    assert visible == [True, False, False]
+    assert set(statistics) == {"—"}
+    assert shown["live_after_empty"] == [False, True, False]
+    assert shown["old_result_hidden"]

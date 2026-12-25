@@ -4,7 +4,7 @@ from datetime import datetime
 from core.cube import SOLVED_FACELETS
 from core.history import SolveHistory
 from core.solve import Solve, TimedMove
-from storage.solve_file import load_solves
+from tests.simulated_solves import simulated_solves
 from ui.replay_api import ReplayApi
 
 
@@ -22,6 +22,7 @@ def test_list_is_newest_first_and_ids_still_match():
     assert history["solves"][0]["seconds"] == 1.5
     assert history["solves"][0]["moveCount"] == 3
     assert history["solves"][0]["pauseCount"] == 1
+    assert history["solves"][0]["tps"] == 2
 
 
 def test_solve_without_date_goes_last():
@@ -39,13 +40,12 @@ def test_replay_describes_turns_without_requiring_notation_rules():
     assert {"position": [-1, 1, -1], "normal": [0, 1, 0], "color": "U"} in replay["stickers"]
 
 
-def test_replay_includes_pauses_and_stages(sample_path):
+def test_replay_includes_pauses_and_stages():
     replay = ReplayApi(SolveHistory([make(1)]), []).get_replay(0)
     assert replay["pauses"] == [{"startSeconds": 0.0, "endSeconds": 1.0}]
     assert replay["stages"] == []              # 這筆沒有解完
 
-    solves, _ = load_solves(sample_path)
-    stages = ReplayApi(SolveHistory(solves), []).get_replay(0)["stages"]
+    stages = ReplayApi(SolveHistory(simulated_solves(1)), []).get_replay(0)["stages"]
     assert len(stages) == 7
     assert set(stages[0]) == {"name", "startTurn", "endTurn", "startSeconds", "endSeconds",
                               "pausedSeconds", "turningSeconds"}
