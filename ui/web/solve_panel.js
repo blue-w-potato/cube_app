@@ -13,14 +13,12 @@ const element = (id) => document.getElementById(id);
 
 export class SolvePanel {
   /**
-   * onPhase(phase)：階段改變。
    * onFinished(id)：多了一筆紀錄；回傳它是不是打破了之前的最快紀錄。
    * onOpenReplay(id, turnCount)：使用者想看這次的重播，從轉完第幾步開始。
    */
-  constructor({ solveApi, replayApi }, { onPhase, onFinished, onOpenReplay }) {
+  constructor({ solveApi, replayApi }, { onFinished, onOpenReplay }) {
     this.solveApi = solveApi;
     this.replayApi = replayApi;
-    this.onPhase = onPhase;
     this.onFinished = onFinished;
     this.phase = null;
     this.solveId = null;
@@ -37,7 +35,6 @@ export class SolvePanel {
     if (progress.phase !== this.phase) {
       this.phase = progress.phase;
       element("solve-panel").dataset.phase = this.phase;      // 樣式表依此顯示步驟或計時
-      this.onPhase(this.phase);
     }
     this.#showProgress(progress);
     if (progress.lastSolveId !== this.solveId) {

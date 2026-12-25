@@ -22,6 +22,7 @@ from tests.test_scramble import quarter_turns
 from tests.test_session import Player
 from ui.app_api import AppApi
 from ui.live_api import LiveApi
+from ui.payloads import shown_notation
 from ui.records_api import RecordsApi
 from ui.replay_api import ReplayApi
 from ui.solve_api import SolveApi
@@ -124,9 +125,7 @@ def _collect(window, solves, source):
        " t.dispatchEvent(new Event('input')); } null")
     data["timeline_end"] = js("app.replay.player.turnsDone === app.replay.player.turnCount")
 
-    data["flip"] = [js("app.view.topColor")]
-    click("#flip")
-    data["flip"].append(js("app.view.topColor"))
+    data["orientations"] = [js(_ORIENTATION)]
     data["stages"] = _collect_stages(js, window, solves)
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source)
@@ -222,21 +221,24 @@ def _collect_solve(js, window, source):
     time.sleep(0.1)                                # 讓前一段測試的最後一次更新先結束
     js(f"{steps} = ''")                            # 清掉舊的打亂，才不會把它當成新的
     js("document.querySelector('[data-open=live]').click()")
-    _wait(window, f"{steps} !== '' && " + phase.format("scrambling") + " && app.view.topColor === 'U'")
+    _wait(window, f"{steps} !== '' && " + phase.format("scrambling"))
+    orientations = [js(_ORIENTATION)]
     result["steps"] = js("document.querySelectorAll('#scramble-steps li').length")
 
     first = text("next-turn")
     wrong = "F" if first[0] not in "FB" else "R"
-    player.turn(wrong)
+    player.turn(shown_notation(wrong))             # 照畫面的拿法轉，方塊回報的是另一個名字
     _wait(window, f"document.querySelector('#next-turn').textContent === \"{wrong}'\"")
     result["correction"] = text("headline")
-    player.turn(wrong + "'")
+    player.turn(shown_notation(wrong + "'"))
     _wait(window, f"document.querySelector('#next-turn').textContent === \"{first}\"")
 
     for step in js("[...document.querySelectorAll('#scramble-steps li')].map(item => item.textContent)"):
-        for turn in quarter_turns(step):
+        for turn in quarter_turns(shown_notation(step)):
             player.turn(turn)
-    _wait(window, phase.format("ready") + " && app.view.topColor === 'D'")
+    _wait(window, phase.format("ready"))
+    orientations.append(js(_ORIENTATION))
+    result["orientations"] = orientations
     result["button"] = text("restart-solve")
     player.time = time.perf_counter()              # 畫面上的計時和真實時鐘相比
     player.undo_all(keep=len(player.turned) - 1)
@@ -259,6 +261,11 @@ def _collect_solve(js, window, source):
     return result
 
 
+# 黃、綠、橘三個中心在畫面上的位置：上、前、右
+_ORIENTATION = """(() => { app.view.cube.updateMatrixWorld(); const m = app.view.cube.matrixWorld.elements;
+    return ['D', 'F', 'L'].map(face => { const [x, y, z] = app.view.readStickers().find(
+        s => s.color === face && s.position.filter(Boolean).length === 1).position;
+      return [0, 1, 2].map(row => Math.round(m[row] * x + m[4 + row] * y + m[8 + row] * z) + 0); }); })()"""
 _ROWS = "document.querySelectorAll('#solve-list button').length"
 _STATISTICS = """[...document.querySelectorAll('#best, #mean, #tps, #averages td')].map(item => item.textContent)"""
 
@@ -331,7 +338,7 @@ def test_live_status_and_buttons(observed):
     live, solve = observed["live"], observed["solves"][0]
     assert live["not_started"]                     # 沒切過去就不碰藍牙
     assert live["waiting_before"] and not live["waiting_in_replay"]
-    assert live["texts"] == ["已連線", "77%", solve.moves[-1].notation, ""]
+    assert live["texts"] == ["已連線", "77%", shown_notation(solve.moves[-1].notation), ""]
     assert live["state_requests"] == 1
 
 
@@ -373,9 +380,13 @@ def test_speed_changes_playback_rate(observed):
     assert observed["speeds"]["4"] == pytest.approx(4, rel=0.15)
 
 
-def test_timeline_and_flip(observed):
+def test_timeline(observed):
     assert observed["timeline_end"]
-    assert observed["flip"] == ["D", "U"]
+
+
+def test_yellow_is_always_on_top_and_green_in_front(observed):
+    shown = observed["orientations"] + observed["solve"]["orientations"]
+    assert shown == [[[0, 1, 0], [0, 0, 1], [1, 0, 0]]] * 3
 
 
 def test_nothing_is_loaded_from_the_internet(observed):

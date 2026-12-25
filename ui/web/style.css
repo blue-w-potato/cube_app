@@ -37,7 +37,6 @@ h1 { margin: 0; font-size: 18px; }
 main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #cube { flex: 1; min-height: 0; overflow: hidden; cursor: grab; }
 #cube.waiting { opacity: 0.3; }
-#flip { position: absolute; top: 14px; right: 16px; }
 #cube:active { cursor: grabbing; }
 #cube canvas { display: block; }
 #controls { margin: 0; padding: 14px 20px 18px; border: 0; border-top: 1px solid var(--line); background: var(--panel); }
@@ -89,8 +88,8 @@ aside .live-only button + p { margin: 6px 0 18px; color: var(--muted); font-size
 #solve-panel { padding: 14px 20px 18px; border-top: 1px solid var(--line); background: var(--panel); }
 .solve-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 h2 { margin: 0; font-size: 16px; }
-.warning, #solve-notice { color: #b3261e; }
-#solve-notice { margin: 6px 0 0; font-size: 14px; }
+.warning { color: #b3261e; }
+#solve-notice { margin: 8px 0 0; padding: 8px 12px; border-radius: 6px; background: #fff3cd; font-size: 14px; }
 #solve-notice:empty { display: none; }
 .scramble { display: none; grid-template-columns: 90px 1fr; align-items: center; gap: 16px; margin-top: 10px; }
 #solve-panel[data-phase="scrambling"] .scramble { display: grid; }
@@ -123,7 +122,7 @@ h2 { margin: 0; font-size: 16px; }
 #empty { display: none; }
 body[data-empty] #empty { display: grid; gap: 12px; flex: 1; place-content: center; justify-items: center; padding: 24px; text-align: center; }
 #empty p { margin: 0; color: var(--muted); }
-body[data-empty][data-screen="replay"] :is(#cube, #flip, #controls) { display: none; }
+body[data-empty][data-screen="replay"] :is(#cube, #controls) { display: none; }
 .danger { color: #b3261e; }
 #delete-solve { margin-left: 16px; }
 dialog { max-width: 400px; padding: 20px; border: 1px solid var(--line); border-radius: 10px; color: inherit; }

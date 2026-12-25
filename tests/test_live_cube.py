@@ -52,11 +52,11 @@ def test_api_sends_only_what_the_page_does_not_have(live):
     source.listener.on_turn("R", 1)
     first = api.get_update(0, 0)
     assert (first["connection"], first["battery"]) == ("connected", 88)
-    assert len(first["start"]) == 54 and [t["notation"] for t in first["turns"]] == ["R"]
+    assert len(first["start"]) == 54 and [t["notation"] for t in first["turns"]] == ["L"]     # 畫面上的拿法
 
     source.listener.on_turn("U'", 2)
     second = api.get_update(first["version"], 1)
-    assert second["start"] is None and [t["notation"] for t in second["turns"]] == ["U'"]
+    assert second["start"] is None and [t["notation"] for t in second["turns"]] == ["D'"]
 
     # 換了起點之後，頁面以為有的步數已經無效，要從頭給
     source.listener.on_state(SOLVED_FACELETS)

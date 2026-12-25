@@ -3,7 +3,9 @@ from core.cube_source import Connection
 from main import build_api
 from storage.solve_file import load_solves
 from tests.test_live_cube import FakeSource
+from tests.test_scramble import quarter_turns
 from tests.test_session import Player
+from ui.payloads import shown_notation
 
 
 def play_one_solve(api, source):
@@ -12,7 +14,8 @@ def play_one_solve(api, source):
     player.connect()
     source.listener.on_connection(Connection.CONNECTED, "")
     while (step := api.solve.get_progress())["phase"] == "scrambling":
-        for turn in [step["next"][0]] * 2 if step["next"].endswith("2") else [step["next"]]:
+        # 畫面上的拿法和方塊回報的上下顛倒，再換一次就回到方塊的記號
+        for turn in quarter_turns(shown_notation(step["next"])):
             player.turn(turn)
     player.undo_all()
 

@@ -34,7 +34,7 @@ def test_solve_without_date_goes_last():
 def test_replay_describes_turns_without_requiring_notation_rules():
     replay = ReplayApi(SolveHistory([make(1)]), []).get_replay(0)
     assert replay["turns"][1] == {
-        "notation": "U'", "seconds": 1.0, "axis": 1, "layers": [1], "quarterTurns": 1}
+        "notation": "D'", "seconds": 1.0, "axis": 1, "layers": [1], "quarterTurns": 1}
     assert abs(replay["turns"][2]["quarterTurns"]) == 2
     assert len(replay["stickers"]) == 54
     assert {"position": [-1, 1, -1], "normal": [0, 1, 0], "color": "U"} in replay["stickers"]

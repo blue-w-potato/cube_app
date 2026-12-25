@@ -37,8 +37,8 @@ export class CubeView {
     this.scene.add(light);
 
     this.cube = new THREE.Group();
+    this.cube.rotation.z = Math.PI;         // 資料以白色朝上為準；繞前後軸轉半圈，變成黃色朝上、綠色朝前
     this.scene.add(this.cube);
-    this.topColor = "U";
     this.pieces = [];
     this.turns = [];
     this.turnsApplied = 0;
@@ -73,13 +73,6 @@ export class CubeView {
       piece.object.matrix.copy(piece.settled);
       if (moving && isInLayers(piece, moving)) piece.object.matrix.premultiply(rotation);
     }
-    this.#render();
-  }
-
-  /** 上下翻轉。繞 z 軸轉半圈，正面仍是同一面。 */
-  flip() {
-    this.topColor = this.topColor === "U" ? "D" : "U";
-    this.cube.rotation.z = this.topColor === "D" ? Math.PI : 0;
     this.#render();
   }
 

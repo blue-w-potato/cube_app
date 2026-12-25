@@ -5,6 +5,7 @@ import time
 
 from core.history import SolveHistory
 from core.session import SolveSession
+from ui.payloads import shown_notation
 
 
 class SolveApi:
@@ -20,9 +21,9 @@ class SolveApi:
         started_at, last_solve = progress.started_at, progress.last_solve
         return {
             "phase": progress.phase.value,
-            "steps": list(progress.steps),
+            "steps": [shown_notation(step) for step in progress.steps],
             "done": list(progress.done),
-            "next": progress.next_turn,
+            "next": shown_notation(progress.next_turn) if progress.next_turn else None,
             "isCorrection": progress.is_correction,
             "elapsedSeconds": 0 if started_at is None else max(0, time.perf_counter() - started_at),
             "notice": progress.notice,

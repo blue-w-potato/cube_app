@@ -85,7 +85,10 @@ class SolveSession:
             self._cube.turn(parse_turn(notation))
             if self._phase is Phase.SCRAMBLING:
                 self._guide.turn(notation)
-                if self._guide.is_finished:
+                if self._cube.is_solved() and not self._scramble_began_solved:
+                    # 使用者自己還原了，不必再轉回亂的樣子
+                    self._begin_scramble("方塊已還原，換了一組新的打亂")
+                elif self._guide.is_finished:
                     self._get_ready()
                 return
             if self._phase is Phase.READY:
@@ -100,6 +103,7 @@ class SolveSession:
     def _begin_scramble(self, notice: str = "") -> None:
         self._phase = Phase.SCRAMBLING
         self._guide = ScrambleGuide(make_scramble(self._random))
+        self._scramble_began_solved = self._cube.is_solved()
         self._started_at = None
         self._notice = notice
 

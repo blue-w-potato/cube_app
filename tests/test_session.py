@@ -151,3 +151,32 @@ def test_clock_adjustment_never_makes_time_go_backwards(player):
     assert times == sorted(times)
 
 
+
+
+@pytest.mark.parametrize("solve_turns", [0, 6])
+def test_solving_by_hand_after_cancel_gives_a_new_scramble(player, solve_turns):
+    player.scramble()
+    for turn in ["R", "U", "F", "L", "D", "B"][:solve_turns]:
+        player.turn(turn)
+    player.session.restart()
+    before = player.progress.steps
+    player.undo_all()                                # 不照提示，自己還原
+    assert player.cube.is_solved()
+    assert player.progress.phase is Phase.SCRAMBLING and player.recorded == []
+    assert player.progress.steps != before
+    assert "已還原" in player.progress.notice           # 公式突然換掉，要讓使用者知道原因
+    assert not player.progress.is_correction and player.progress.next_turn == player.progress.steps[0]
+
+    player.connect()                                 # 之後再按重新同步或設為已還原也一樣
+    assert not player.progress.is_correction
+    player.scramble()
+    assert player.progress.phase is Phase.READY and player.progress.notice == ""
+    player.undo_all()
+    assert len(player.recorded) == 1
+
+
+def test_going_back_to_solved_keeps_a_scramble_that_started_there(player):
+    before = player.progress.steps
+    player.turn("R")
+    player.turn("R'")
+    assert player.cube.is_solved() and player.progress.steps == before
