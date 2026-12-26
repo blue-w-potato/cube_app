@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ui.analysis_api import AnalysisApi
+from ui.appearance_api import AppearanceApi
 from ui.live_api import LiveApi
 from ui.records_api import RecordsApi
 from ui.replay_api import ReplayApi
@@ -17,3 +18,4 @@ class AppApi:
     solve: SolveApi
     records: RecordsApi
     analysis: AnalysisApi
+    appearance: AppearanceApi

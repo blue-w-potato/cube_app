@@ -16,6 +16,9 @@ CubeApp.exe 要和 _internal 資料夾放在一起，不能單獨搬走。
 存在 %LOCALAPPDATA%\CubeApp\solves.jsonl，換新版或刪除程式都不會影響它。
 在程式裡刪除的紀錄會移到同一個資料夾的 deleted.jsonl。
 
+【外觀】
+按左上角的「外觀」，可以選深色、淺色，或跟著 Windows 的設定。
+
 【需要】
 Windows 10 或 11（64 位元），以及 Microsoft Edge WebView2 Runtime。
 Windows 11 已內建；如果開啟後沒有畫面，請到 Microsoft 網站安裝它。

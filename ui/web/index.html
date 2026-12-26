@@ -4,17 +4,27 @@
   <meta charset="utf-8">
   <title>智慧方塊解題診斷器</title>
   <link rel="icon" href="data:,">
+  <script>document.documentElement.dataset.theme = location.hash.slice(1);</script>
   <link rel="stylesheet" href="style.css">
   <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
   <script type="module" src="app.js"></script>
 </head>
 <body data-screen="replay">
-  <aside>
+  <header class="top-bar">
+    <div id="appearance">
+      <button id="appearance-toggle" aria-expanded="false" aria-controls="appearance-menu">外觀</button>
+      <div id="appearance-menu" role="group" aria-label="外觀" hidden>
+        <div id="appearance-choices"></div>
+        <p id="appearance-error" class="warning" role="alert"></p>
+      </div>
+    </div>
     <nav class="tabs">
       <button data-open="replay">歷史重播</button>
       <button data-open="live">即時解題</button>
       <button data-open="analysis">分析</button>
     </nav>
+  </header>
+  <aside>
     <section id="statistics" aria-label="統計">
       <dl>
         <div><dt>歷史最快</dt><dd><button id="best" title="看這次的重播" disabled>—</button></dd></div>

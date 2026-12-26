@@ -1,6 +1,7 @@
 // 組裝：建立 3D 方塊與各個畫面，並負責切換。
 
 import { AnalysisScreen } from "./analysis_screen.js";
+import { AppearanceMenu } from "./appearance_menu.js";
 import { CubeView } from "./cube_view.js";
 import { LiveScreen } from "./live_screen.js";
 import { ReplayScreen } from "./replay_screen.js";
@@ -42,7 +43,7 @@ async function start() {
 
   document.getElementById("start-solving").addEventListener("click", () => open("live"));
 
-  await Promise.all([open("replay"), statistics.refresh()]);
+  await Promise.all([open("replay"), statistics.refresh(), new AppearanceMenu(api.appearance).load()]);
   window.app = { view, solvePanel, ...screens };   // 給自動測試使用
 }
 

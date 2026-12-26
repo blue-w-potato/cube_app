@@ -100,6 +100,11 @@ def test_exe_works_on_its_own(app):
     hosts = page.js("performance.getEntriesByType('resource').map(item => new URL(item.name).hostname)")
     assert set(hosts) == {"127.0.0.1"}
 
+    page.js("document.querySelector('#appearance-choices [data-key=dark]').click()")
+    _wait(lambda: records.with_name("theme.txt").exists())
+    assert records.with_name("theme.txt").read_text(encoding="utf-8") == "dark\n"
+    assert page.js("getComputedStyle(document.body).backgroundColor") == "rgb(22, 25, 31)"
+
     page.js("document.querySelector('#delete-solve').click(); document.querySelector('#confirm-delete').click()")
     _wait(lambda: page.js("document.querySelectorAll('#solve-list button').length") == 5)
     assert len(load_solves(records)[0]) == 5

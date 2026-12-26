@@ -17,10 +17,13 @@ Windows 桌面程式，不需要網路。成績只存在自己的電腦上，不
 - **即時同步**：轉動手上的方塊，畫面跟著轉。
 - **完整練習流程**：引導打亂 → 自動就緒 → 轉第一步開始計時 → 還原時停錶、診斷、存檔。轉錯打亂步驟時，會提示怎麼轉回來。
 - **紀錄管理**：可以刪除紀錄，刪掉的會留一份備份。
+- **深色與淺色主題**：可以自己選，也可以跟著 Windows 切換。
 
 ![即時解題：上方是同步中的方塊，下方是打亂步驟與上一次的診斷](docs/images/solve.png)
 
 ![分析：120 次模擬成績的趨勢圖，展開選擇資料的選單](docs/images/analysis.png)
+
+![深色主題：左上角展開外觀選單，可以選裝置、深色或淺色主題](docs/images/dark.png)
 
 ## 開始使用
 
@@ -43,7 +46,7 @@ flowchart TD
     main["main.py<br/>組裝所有元件"]
     ui["ui<br/>視窗、畫面、給 JavaScript 的介面"]
     sources["sources<br/>藍牙連線與封包解析"]
-    storage["storage<br/>讀寫解題紀錄"]
+    storage["storage<br/>讀寫解題紀錄與主題"]
     core["core<br/>方塊規則、階段拆解、解題流程、統計"]
 
     main -.-> ui
@@ -95,13 +98,13 @@ python -m venv .venv
 | 執行測試 | `.venv\Scripts\python -m pytest` |
 | 打包執行檔 | `.venv\Scripts\python -m tools.build_exe` |
 
-執行檔的個人紀錄存在 `%LOCALAPPDATA%\CubeApp`，從原始碼執行時則存在專案的 `user_data`，兩邊互不影響。刪除的紀錄會移到同一個資料夾的 `deleted.jsonl`。
+執行檔的個人紀錄存在 `%LOCALAPPDATA%\CubeApp`，從原始碼執行時則存在專案的 `user_data`，兩邊互不影響。刪除的紀錄會移到同一個資料夾的 `deleted.jsonl`，選擇的主題存在 `theme.txt`。
 
 AO 的算法是去掉最快與最慢各 5%（無條件進位）再平均。步數與 TPS 把轉 180 度算成 2 步，和把它算 1 步的軟體相比，數字會高一些。
 
 ## 開發方式
 
-分成八代漸進開發，與 AI（Claude Code）協作。每一代都先寫規格、再寫測試、最後實作，並逐項驗收；規格保留在 `specs/`：
+分成九代漸進開發，與 AI（Claude Code）協作。每一代都先寫規格、再寫測試、最後實作，並逐項驗收；規格保留在 `specs/`：
 
 1. [歷史重播](specs/01-歷史重播.md)
 2. [階段拆解](specs/02-階段拆解.md)
@@ -111,6 +114,7 @@ AO 的算法是去掉最快與最慢各 5%（無條件進位）再平均。步�
 6. [統計與紀錄管理](specs/06-統計與紀錄管理.md)
 7. [固定拿法與還原後換題](specs/07-固定拿法與還原後換題.md)
 8. [取消連線與分析頁](specs/08-取消連線與分析頁.md)
+9. [外觀主題](specs/09-外觀主題.md)
 
 ## 已知限制
 

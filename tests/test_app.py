@@ -62,3 +62,12 @@ def test_cancel_saves_nothing(tmp_path):
     source.listener.on_state(player.cube.facelets())
     api.solve.restart()
     assert not path.exists() and api.solve.get_progress()["lastSolveId"] is None
+
+
+def test_theme_is_remembered_after_restart(tmp_path):
+    path = tmp_path / "solves.jsonl"
+    api = build_api(FakeSource(), path)
+    assert api.appearance.get_themes()["current"] == "device"
+    assert api.appearance.choose("dark") == ""
+    assert build_api(FakeSource(), path).appearance.get_themes()["current"] == "dark"
+    assert not path.exists()                                       # 和成績分開存放

@@ -2,7 +2,9 @@
 
 會有一個視窗短暫出現，請不要在測試期間操作它。
 """
+import ctypes
 import time
+import winreg
 
 import pytest
 import webview
@@ -23,15 +25,17 @@ from tests.test_scramble import quarter_turns
 from tests.test_session import Player
 from ui.analysis_api import AnalysisApi
 from ui.app_api import AppApi
+from ui.appearance_api import AppearanceApi
 from ui.live_api import LiveApi
 from ui.payloads import shown_notation
 from ui.records_api import RecordsApi
 from ui.replay_api import ReplayApi
 from ui.solve_api import SolveApi
 from ui.window import create_window
+from ui.window_theme import BACKGROUNDS
 
 
-def _build_api(solves, source):
+def _build_api(solves, source, theme=""):
     """和 main.py 相同的組裝，但資料由測試決定，也不寫檔。"""
     history, cube = SolveHistory(solves), LiveCube()
     session = SolveSession(history.add)
@@ -40,7 +44,8 @@ def _build_api(solves, source):
         LiveApi(cube, source, ListenerGroup(cube, session)),
         SolveApi(session, history),
         RecordsApi(history, lambda solve: None),
-        AnalysisApi(history))
+        AnalysisApi(history),
+        AppearanceApi(theme, lambda chosen: None))
 
 
 @pytest.fixture(scope="module")
@@ -49,8 +54,10 @@ def observed():
     solves = simulated_solves(60)
     source = FakeSource()
     unfinished = Solve(None, solves[0].scramble, solves[0].moves[:-1])
-    window = create_window(_build_api([*solves, unfinished], source))
-    result = {"solves": solves}
+    # 一開始就選和電腦相反的主題，才分得出是照選擇還是照電腦
+    opposite = "light" if _device_is_dark() else "dark"
+    window = create_window(_build_api([*solves, unfinished], source, opposite))
+    result = {"solves": solves, "before_loading": _watch_first_page(window)}
 
     def collect():
         try:
@@ -134,6 +141,7 @@ def _collect(window, solves, source):
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source)
     data["delete"] = _collect_delete(js, window)
+    data["appearance"] = _collect_appearance(js, window)
     data["requests"] = js("performance.getEntriesByType('resource').map(e => e.name)")
     return data
 
@@ -408,6 +416,82 @@ def _collect_delete(js, window):
     return result
 
 
+def _device_is_dark():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+    except FileNotFoundError:
+        return False
+
+
+def _title_bar_is_dark(window):
+    value = ctypes.c_int(-1)
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(window.native.Handle.ToInt32(), 20, ctypes.byref(value), 4)
+    return value.value == 1
+
+
+def _watch_first_page(window):
+    """記下網頁開始載入那一刻的狀態，確認不會先閃過另一種主題。"""
+    seen = {}
+
+    def on_navigation(sender, args):
+        if not seen:
+            blank = sender.DefaultBackgroundColor
+            seen.update(theme=args.Uri.split("#")[1],
+                        blank=f"#{blank.R:02x}{blank.G:02x}{blank.B:02x}", title_bar=_title_bar_is_dark(window))
+
+    def before_show():
+        window.native.browser.webview.NavigationStarting += on_navigation
+    window.events.before_show += before_show
+    return seen
+
+
+def _collect_appearance(js, window):
+    """量頂端列的位置、操作外觀選單，再逐一切換主題。"""
+    js("""document.querySelector('[data-open=replay]').click();
+        window.toggle = document.querySelector('#appearance-toggle');
+        window.menu = document.querySelector('#appearance-menu');
+        window.themes = () => [...menu.querySelectorAll('button')]; null""")
+    _wait(window, "app.replay.isActive && themes().length === 3")
+    layout = """(() => { const box = item => { const { left, right, top, bottom } = item.getBoundingClientRect();
+            return { left, right, top, bottom }; };
+        return { names: [toggle, ...document.querySelectorAll('.tabs button')].map(item => item.textContent.trim()),
+          boxes: [toggle, ...document.querySelectorAll('.tabs button')].map(box), width: innerWidth, height: innerHeight,
+          bar: box(document.querySelector('.top-bar')), side: box(document.querySelector('aside')),
+          covering: getComputedStyle(document.querySelector('.tabs [aria-pressed=false]')).backgroundColor,
+          main: box(document.querySelector('main')), scroll: document.documentElement.scrollWidth }; })()"""
+    result = {"layout": js(layout)}
+    window.resize(800, 560)
+    _wait(window, "innerWidth < 850")
+    result["small_layout"] = js(layout)
+    window.resize(1100, 760)
+
+    is_open = "[!menu.hidden, toggle.getAttribute('aria-expanded')]"
+    checked = "themes().filter(item => item.getAttribute('aria-pressed') === 'true').map(item => item.textContent)"
+    result["at_start"] = (js(is_open), js(checked), js(_IS_DARK), _title_bar_is_dark(window))
+    js("toggle.click()")
+    result["opened"] = (js(is_open), js("menu.getBoundingClientRect().top >= toggle.getBoundingClientRect().bottom"))
+    result["closed_by"] = []
+    for action in ("toggle.click()", "document.querySelector('main').click()",
+                   "themes()[0].dispatchEvent(new FocusEvent('focusout', { relatedTarget: document.body, bubbles: true }))",
+                   "themes()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"):
+        js("if (menu.hidden) toggle.click(); themes()[0].focus(); null")
+        js(action + "; null")
+        result["closed_by"].append(js(is_open)[0])
+    result["focus_after_escape"] = js("document.activeElement === toggle")
+
+    result["chosen"] = []
+    for index, dark in enumerate((_device_is_dark(), True, False)):
+        js(f"toggle.click(); themes()[{index}].click(); null")
+        _wait(window, f"menu.hidden && themes()[{index}].getAttribute('aria-pressed') === 'true' && {_IS_DARK} === {str(dark).lower()}")
+        result["chosen"].append((js(checked), js(_IS_DARK), _title_bar_is_dark(window), js("getComputedStyle(document.body).backgroundColor")))
+    return result
+
+
+_IS_DARK = "(getComputedStyle(document.body).backgroundColor === 'rgb(22, 25, 31)')"
+
+
 def _as_set(drawn):
     return {(tuple(s["position"]), tuple(s["normal"]), s["color"]) for s in drawn}
 
@@ -596,3 +680,41 @@ def test_range_and_layout_of_the_chart(observed):
     assert sum(observed["analysis"]["recent_bars"]) == 12
     assert observed["analysis"]["outside"] == 0
     assert observed["delete"]["empty_chart"] == [0, False, ""]
+
+
+@pytest.mark.parametrize("size", ["layout", "small_layout"])
+def test_top_bar_spans_the_window(observed, size):
+    layout = observed["appearance"][size]
+    boxes = layout["boxes"]
+    assert layout["names"] == ["外觀", "歷史重播", "即時解題", "分析"]
+    assert layout["bar"]["left"] == layout["bar"]["top"] == 0 and abs(layout["bar"]["right"] - layout["width"]) <= 1
+    assert boxes[0]["left"] == 0 and abs(boxes[-1]["right"] - layout["width"]) <= 1
+    assert all(0 <= after["left"] - before["right"] <= 2 for before, after in zip(boxes, boxes[1:]))
+    widths = [box["right"] - box["left"] for box in boxes]
+    assert widths[0] < 110 and max(widths[1:]) - min(widths[1:]) <= 1                # 三個頁籤一樣寬
+    assert abs(layout["bar"]["bottom"] - 42) <= 1
+    assert layout["covering"] == "rgba(0, 0, 0, 0)"                                  # 頁籤不蓋住頂端列的底線
+    assert abs(layout["side"]["top"] - 42) <= 1 and abs(layout["main"]["top"] - 42) <= 1
+    assert abs(layout["main"]["bottom"] - layout["height"]) <= 1 and layout["scroll"] <= layout["width"]
+
+
+def test_appearance_menu_opens_and_closes(observed):
+    appearance = observed["appearance"]
+    assert appearance["opened"] == ([True, "true"], True)
+    assert appearance["closed_by"] == [False] * 4 and appearance["focus_after_escape"]
+
+
+def test_saved_theme_is_ready_before_the_page_loads(observed):
+    dark = not _device_is_dark()
+    title = "深色主題" if dark else "淺色主題"
+    assert observed["before_loading"] == {
+        "theme": "dark" if dark else "light", "blank": BACKGROUNDS[dark], "title_bar": dark}
+    assert observed["appearance"]["at_start"] == ([False, "false"], [title], dark, dark)
+
+
+def test_each_theme_changes_the_page_and_the_title_bar(observed):
+    device = _device_is_dark()
+    color = {True: "rgb(22, 25, 31)", False: "rgb(236, 238, 241)"}
+    assert observed["appearance"]["chosen"] == [
+        ([title], dark, dark, color[dark])
+        for title, dark in [("使用裝置主題", device), ("深色主題", True), ("淺色主題", False)]]

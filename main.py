@@ -11,9 +11,11 @@ from core.session import SolveSession
 from core.solve import Solve
 from sources.bluetooth_cube import BluetoothCube
 from storage.solve_file import append_solve, delete_solve, load_solves
+from storage.theme_file import load_theme, save_theme
 from storage.user_folder import user_history_path
 from ui.analysis_api import AnalysisApi
 from ui.app_api import AppApi
+from ui.appearance_api import AppearanceApi
 from ui.live_api import LiveApi
 from ui.records_api import RecordsApi
 from ui.replay_api import ReplayApi
@@ -25,6 +27,7 @@ def build_api(source: CubeSource, user_history: Path) -> AppApi:
     # 還沒解過就不會有這個檔案，不算錯誤
     solves, problems = load_solves(user_history) if user_history.exists() else ([], [])
     history = SolveHistory(solves)
+    theme_file = user_history.with_name("theme.txt")
 
     def record(solve: Solve) -> None:
         history.add(solve)          # 先放進清單，存檔失敗時至少還看得到
@@ -37,6 +40,7 @@ def build_api(source: CubeSource, user_history: Path) -> AppApi:
         SolveApi(session, history),
         RecordsApi(history, lambda solve: delete_solve(user_history, solve)),
         AnalysisApi(history),
+        AppearanceApi(load_theme(theme_file), lambda theme: save_theme(theme_file, theme)),
     )
 
 
