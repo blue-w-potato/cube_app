@@ -13,6 +13,7 @@
     <nav class="tabs">
       <button data-open="replay">歷史重播</button>
       <button data-open="live">即時解題</button>
+      <button data-open="analysis">分析</button>
     </nav>
     <section id="statistics" aria-label="統計">
       <dl>
@@ -31,8 +32,9 @@
       <nav id="solve-list" aria-label="解題紀錄"></nav>
     </section>
     <section class="live-only">
-      <h1 id="connection" role="status">準備中</h1>
+      <h1 id="connection" role="status">未連線</h1>
       <p id="connection-message"></p>
+      <button id="toggle-connection">連線</button>
       <dl>
         <dt>電量</dt><dd id="battery">—</dd>
         <dt>最近一步</dt><dd id="last-turn">—</dd>
@@ -73,6 +75,28 @@
         <button id="delete-solve" class="danger">刪除這筆</button>
       </div>
     </fieldset>
+    <section id="analysis" class="analysis-only">
+      <nav class="chart-tabs" aria-label="分析方式"><button aria-current="page">數據圖表</button></nav>
+      <div id="choices">
+        <div class="choice-row">
+          <button data-menu="kind" aria-expanded="false" aria-controls="options-kind" title="圖表類型"><span></span></button>
+          <button data-menu="topic" aria-expanded="false" aria-controls="options-topic" title="選擇的資料"><span></span></button>
+          <div class="ranges" role="group" aria-label="範圍">
+            <button data-range="12">最近 12 次</button>
+            <button data-range="50">最近 50 次</button>
+            <button data-range="">全部</button>
+          </div>
+        </div>
+        <div id="options-kind" class="options" role="group" aria-label="圖表類型" hidden></div>
+        <div id="options-topic" class="options" role="group" aria-label="選擇的資料" hidden></div>
+      </div>
+      <p id="chart-summary"></p>
+      <div id="chart-empty" hidden>
+        <p id="chart-message" role="status"></p>
+        <progress id="chart-progress" aria-label="累積的紀錄"></progress>
+      </div>
+      <div id="chart" role="img"></div>
+    </section>
     <section id="solve-panel" class="live-only" data-phase="waiting">
       <div class="solve-heading">
         <h2 id="headline" role="status"></h2>

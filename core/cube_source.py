@@ -9,11 +9,11 @@ from typing import Protocol
 
 
 class Connection(Enum):
-    IDLE = "idle"
+    IDLE = "idle"                      # 沒有在連線，也不會自動重試
     SEARCHING = "searching"
     CONNECTING = "connecting"
     CONNECTED = "connected"
-    DISCONNECTED = "disconnected"
+    DISCONNECTED = "disconnected"      # 沒連上，稍後會自動重試
 
 
 class CubeListener(Protocol):
@@ -35,7 +35,8 @@ class CubeSource(Protocol):
     def start(self, listener: CubeListener) -> None:
         """開始提供資料，立刻返回。已經開始時不做事。"""
 
-    def stop(self) -> None: ...
+    def stop(self) -> None:
+        """停止並等到結束，由 on_connection 通知 IDLE。之後可以再次開始。"""
 
     def request_state(self) -> None:
         """請方塊回報目前的樣子，結果由 on_state 通知。"""

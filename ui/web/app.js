@@ -1,5 +1,6 @@
-// 組裝：建立 3D 方塊與兩個畫面，並負責切換。
+// 組裝：建立 3D 方塊與各個畫面，並負責切換。
 
+import { AnalysisScreen } from "./analysis_screen.js";
 import { CubeView } from "./cube_view.js";
 import { LiveScreen } from "./live_screen.js";
 import { ReplayScreen } from "./replay_screen.js";
@@ -24,7 +25,11 @@ async function start() {
       replay.player.seekToTurn(turnCount);
     },
   });
-  const screens = { replay, live: new LiveScreen(view, api.live, solvePanel) };
+  const screens = {
+    replay,
+    live: new LiveScreen(view, api.live, solvePanel),
+    analysis: new AnalysisScreen(api.analysis),
+  };
   const tabs = [...document.querySelectorAll("[data-open]")];
 
   function open(name, ...options) {

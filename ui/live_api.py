@@ -17,6 +17,9 @@ class LiveApi:
     def connect(self) -> None:
         self._source.start(self._listener)
 
+    def disconnect(self) -> None:
+        self._source.stop()
+
     def resynchronize(self) -> None:
         self._source.request_state()
 

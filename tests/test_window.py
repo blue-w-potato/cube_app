@@ -17,9 +17,11 @@ from core.solve import Solve
 from core.stages import split_stages
 from core.statistics import summarize
 from tests.simulated_solves import simulated_solves
+from tests.test_analysis import KINDS, TOPIC_ROWS, TOPICS
 from tests.test_live_cube import FakeSource
 from tests.test_scramble import quarter_turns
 from tests.test_session import Player
+from ui.analysis_api import AnalysisApi
 from ui.app_api import AppApi
 from ui.live_api import LiveApi
 from ui.payloads import shown_notation
@@ -37,7 +39,8 @@ def _build_api(solves, source):
         ReplayApi(history, ["第 2 行：測試用訊息"]),
         LiveApi(cube, source, ListenerGroup(cube, session)),
         SolveApi(session, history),
-        RecordsApi(history, lambda solve: None))
+        RecordsApi(history, lambda solve: None),
+        AnalysisApi(history))
 
 
 @pytest.fixture(scope="module")
@@ -127,6 +130,7 @@ def _collect(window, solves, source):
 
     data["orientations"] = [js(_ORIENTATION)]
     data["stages"] = _collect_stages(js, window, solves)
+    data["analysis"] = _collect_analysis(js, window)
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source)
     data["delete"] = _collect_delete(js, window)
@@ -151,6 +155,65 @@ def _collect_stages(js, window, solves):
     _wait(window, "window.ready")
     result["unfinished"] = js("[document.querySelector('#stage-message').hidden,"
                               " document.querySelectorAll('#stage-list button').length, app.replay.player.turnCount]")
+    return result
+
+
+def _collect_analysis(js, window):
+    """展開兩個選單，逐一選每種組合，再切換範圍。"""
+    js("document.querySelector('[data-open=analysis]').click()")
+    _wait(window, "document.querySelector('#chart svg')")
+    start = js("[...document.querySelectorAll('#choices [data-menu]')].map(item => item.textContent.trim())")
+    result = {"cube_hidden": js("getComputedStyle(document.querySelector('#cube')).display === 'none'"), "start": start}
+    js("""window.hover = (item, type) => item.dispatchEvent(new MouseEvent(type));
+        window.trigger = name => document.querySelector(`#choices [data-menu=${name}]`);
+        window.optionsOf = name => [...document.querySelectorAll(`#options-${name} button`)];
+        window.openMenus = () => [...document.querySelectorAll('#choices .options')].filter(item => !item.hidden)
+          .map(item => item.id); null""")
+    result["rows"] = {}
+    for name in ("kind", "topic"):
+        js(f"hover(trigger('{name}'), 'mouseenter')")
+        _wait(window, f"openMenus().join() === 'options-{name}'")
+        rows = {}
+        for title, top, left in js(f"""optionsOf('{name}').map(item => {{ const box = item.getBoundingClientRect();
+                return [item.textContent, Math.round(box.top), Math.round(box.left)]; }})"""):
+            rows.setdefault(top, []).append((left, title))
+        result["rows"][name] = [[title for _, title in sorted(rows[top])] for top in sorted(rows)]
+    result["below"] = js("""document.querySelector('#options-topic').getBoundingClientRect().top
+        >= trigger('topic').getBoundingClientRect().bottom""")
+    js("hover(document.querySelector('#choices'), 'mouseleave')")
+    result["after_leaving"] = js("openMenus()")
+    js("trigger('kind').click()")
+    result["after_click"] = js("openMenus()")
+    js("trigger('kind').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+    result["after_escape"] = js("openMenus()")
+    result["touching"] = js("""['kind', 'topic'].map(name => Math.abs(trigger(name).getBoundingClientRect().top
+        - document.querySelector('.chart-tabs').getBoundingClientRect().bottom))""")
+
+    result["shown"] = []
+    for kind in range(len(KINDS)):
+        for topic in range(len(TOPICS)):
+            js(f"optionsOf('kind')[{kind}].click(); optionsOf('topic')[{topic}].click(); null")
+            _wait(window, f"""document.querySelector('#chart').dataset.kind === optionsOf('kind')[{kind}].dataset.key
+                && document.querySelector('#chart').dataset.topic === optionsOf('topic')[{topic}].dataset.key""")
+            result["shown"].append(js("""[trigger('kind').textContent.trim(), trigger('topic').textContent.trim(),
+                openMenus().length, document.querySelectorAll('#chart .point').length,
+                document.querySelectorAll('#chart .bar').length, document.querySelectorAll('#chart .average').length,
+                document.querySelectorAll('#chart .best').length, document.querySelector('#chart-message').textContent,
+                document.querySelector('#chart-summary').textContent]"""))
+    js("optionsOf('topic')[0].click(); document.querySelector('[data-range=\"12\"]').click()")
+    _wait(window, "document.querySelector('#chart').dataset.range === '12'")
+    result["recent_bars"] = js("[...document.querySelectorAll('#chart .count')].map(item => Number(item.textContent))")
+    result["scale"] = js("""(() => { const box = item => item.getBoundingClientRect();
+        const lines = [...document.querySelectorAll('#chart .grid')].map(item => Math.round(box(item).top));
+        const bars = [...document.querySelectorAll('#chart .bar')];
+        return { ticks: [...document.querySelectorAll('#chart .tick')].map(item => Number(item.textContent)), lines,
+          floor: Math.round(box(bars[0]).bottom), top: Math.round(Math.min(...bars.map(item => box(item).top))) }; })()""")
+    result["outside"] = js("""(() => { const area = document.querySelector('#chart svg').getBoundingClientRect();
+        return [...document.querySelectorAll('#chart text, #chart .bar')].filter(item => {
+          const box = item.getBoundingClientRect();
+          return box.left < area.left - 1 || box.right > area.right + 1 || box.top < area.top - 1
+            || box.bottom > area.bottom + 1; }).length; })()""")
+    js("document.querySelector('[data-open=replay]').click()")
     return result
 
 
@@ -201,6 +264,27 @@ def _collect_live(js, window, solve, source):
     js("document.querySelector('[data-open=live]').click()")
     _wait(window, caught_up.format(1))
     result["live_again"] = js("app.view.readStickers()")
+
+    # 中斷之後，切換頁籤不會自動連線，要按按鈕
+    toggle = "document.querySelector('#toggle-connection')"
+    result["toggle"] = [text("toggle-connection")]
+    js(f"{toggle}.click()")
+    _wait(window, f"{toggle}.textContent === '連線' && !{toggle}.disabled")
+    result["toggle"] += [text("connection"), js(waiting)]
+    js("document.querySelector('[data-open=replay]').click()")
+    js("document.querySelector('[data-open=live]').click()")
+    time.sleep(0.2)
+    result["stays_stopped"] = source.listener is None
+    listener.on_connection(Connection.IDLE, "已停止連線")
+    _wait(window, "document.querySelector('#connection-message').textContent === '已停止連線'")
+    js(f"{toggle}.click()")
+    deadline = time.monotonic() + 3
+    while source.listener is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    result["started_again"] = source.listener is listener
+    listener.on_connection(Connection.SEARCHING, "")
+    _wait(window, f"{toggle}.textContent === '取消連線'")
+    result["message_after_restart"] = text("connection-message")
 
     listener.on_connection(Connection.DISCONNECTED, "連線中斷")
     _wait(window, waiting)
@@ -312,6 +396,11 @@ def _collect_delete(js, window):
     _wait(window, "window.emptied && document.querySelector('#best').disabled", timeout=20)
     shown = "['#empty', '#cube', '#controls'].map(name => getComputedStyle(document.querySelector(name)).display !== 'none')"
     result["empty"] = (js(shown), js(_STATISTICS))
+    js("document.querySelector('[data-open=analysis]').click()")
+    _wait(window, "document.querySelector('#chart-message').textContent !== ''")
+    result["empty_chart"] = js("""[document.querySelector('#chart').childElementCount,
+        document.querySelector('#chart-progress').hidden, document.querySelector('#chart-summary').textContent]""")
+    js("document.querySelector('[data-open=replay]').click()")
     click("start-solving")
     _wait(window, "app.live.isActive")
     result["live_after_empty"] = js(shown)
@@ -460,3 +549,50 @@ def test_empty_screen_guides_the_user(observed):
     assert set(statistics) == {"—"}
     assert shown["live_after_empty"] == [False, True, False]
     assert shown["old_result_hidden"]
+
+
+def test_connection_can_be_stopped_and_started(observed):
+    live = observed["live"]
+    assert live["toggle"] == ["中斷連線", "未連線", True]
+    assert live["stays_stopped"] and live["started_again"] and live["message_after_restart"] == ""
+
+
+def test_menus_open_downwards_with_the_requested_rows(observed):
+    analysis = observed["analysis"]
+    assert analysis["cube_hidden"] and analysis["below"] and analysis["start"] == ["成績趨勢", "單次成績"]
+    assert analysis["rows"] == {"kind": [KINDS], "topic": TOPIC_ROWS}
+    assert analysis["after_leaving"] == [] and analysis["after_escape"] == []
+    assert analysis["after_click"] == ["options-kind"]
+
+
+def test_menu_names_touch_the_line_above(observed):
+    assert all(gap <= 1 for gap in observed["analysis"]["touching"])
+
+
+def test_each_choice_shows_one_chart(observed):
+    shown = observed["analysis"]["shown"]
+    assert [(kind, topic) for kind, topic, *_ in shown] == [(kind, topic) for kind in KINDS for topic in TOPICS]
+    lines, bars = shown[:len(TOPICS)], shown[len(TOPICS):]
+    assert [row[3] for row in lines] == [61, 61, 57, 50, 12, 61, 61, 60, 60, 60, 60]
+    assert [row[5] for row in lines] == [1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1]          # AO 不再畫平均
+    assert all(row[4] == 0 and row[6] == 1 for row in lines)
+    assert all(row[3] == 0 and row[4] >= 1 and row[5] == row[6] == 0 for row in bars)
+    assert all(row[2] == 0 and row[7] == "" and "最佳" in row[8] for row in shown)
+    assert "最佳 46 步" in lines[0][8] and "." not in lines[0][8].split("平均")[0]     # 步數是整數
+    assert ["平均" in row[8] for row in lines] == [row[5] == 1 for row in lines]
+
+
+def test_bars_have_a_whole_number_scale_from_zero(observed):
+    scale, counts = observed["analysis"]["scale"], observed["analysis"]["recent_bars"]
+    ticks, lines = scale["ticks"], scale["lines"]
+    assert ticks[0] == 0 and ticks[-1] >= max(counts) and len(ticks) == len(lines) >= 2
+    assert all(tick == int(tick) for tick in ticks) and ticks == sorted(set(ticks))
+    assert abs(lines[0] - scale["floor"]) <= 1
+    expected = lines[0] - (lines[0] - lines[-1]) * max(counts) / ticks[-1]
+    assert abs(scale["top"] - expected) <= 2                        # 長條的高度對得上刻度
+
+
+def test_range_and_layout_of_the_chart(observed):
+    assert sum(observed["analysis"]["recent_bars"]) == 12
+    assert observed["analysis"]["outside"] == 0
+    assert observed["delete"]["empty_chart"] == [0, False, ""]

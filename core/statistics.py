@@ -40,13 +40,17 @@ def summarize(solves: Sequence[Solve]) -> Statistics:
     )
 
 
+def rolling_averages(times: Sequence[float], size: int) -> list[float | None]:
+    """每一次解完當下的 AO；前面還不夠 size 次的是 None。"""
+    return [_trimmed_mean(times[end - size:end]) if end >= size else None for end in range(1, len(times) + 1)]
+
+
 def _average(times: list[float], size: int) -> Average:
-    windows = [times[start:start + size] for start in range(len(times) - size + 1)]
-    values = [_trimmed_mean(window) for window in windows]
+    values = [value for value in rolling_averages(times, size) if value is not None]
     return Average(size, values[-1] if values else None, min(values, default=None))
 
 
-def _trimmed_mean(times: list[float]) -> float:
+def _trimmed_mean(times: Sequence[float]) -> float:
     dropped = math.ceil(len(times) * _TRIMMED_SHARE)
     return _mean(sorted(times)[dropped:-dropped])
 

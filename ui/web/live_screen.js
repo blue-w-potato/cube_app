@@ -4,12 +4,13 @@ import { TurnFollower } from "./turn_follower.js";
 
 const POLL_MILLISECONDS = 30;
 const CONNECTION_TEXT = {
-  idle: "準備中",
+  idle: "未連線",
   searching: "正在尋找方塊",
   connecting: "正在連線",
   connected: "已連線",
-  disconnected: "未連線",
+  disconnected: "等待重試",
 };
+const TOGGLE_TEXT = { idle: "連線", connected: "中斷連線" };      // 其他狀態都是「取消連線」
 
 const element = (id) => document.getElementById(id);
 
@@ -20,12 +21,15 @@ export class LiveScreen {
     this.solvePanel = solvePanel;
     this.isActive = false;
     this.isPolling = false;
+    this.hasStarted = false;     // 只有第一次打開時自動連線
+    this.connection = "idle";
     this.version = 0;            // 0 表示還沒收過方塊的樣子
     this.stickers = null;
     this.turns = [];
     this.follower = new TurnFollower((done, progress) => {
       if (this.isActive) this.view.show(done, progress);
     });
+    element("toggle-connection").addEventListener("click", () => this.#toggleConnection());
     element("resynchronize").addEventListener("click", () => this.api.resynchronize());
     element("mark-solved").addEventListener("click", () => this.api.mark_solved());
   }
@@ -34,13 +38,21 @@ export class LiveScreen {
     this.isActive = true;
     this.#setFollowing(false);           // 確認連線之前，畫面上的方塊不代表實體
     if (this.stickers) this.#showLatest();
-    this.api.connect();
+    if (!this.hasStarted) this.api.connect();
+    this.hasStarted = true;
     if (!this.isPolling) this.#poll();
   }
 
   deactivate() {
     this.isActive = false;
     element("cube").classList.remove("waiting");
+  }
+
+  async #toggleConnection() {
+    const toggle = element("toggle-connection");
+    toggle.disabled = true;              // 中斷需要一點時間，避免重複按
+    await (this.connection === "idle" ? this.api.connect() : this.api.disconnect());
+    toggle.disabled = false;
   }
 
   async #poll() {
@@ -68,7 +80,12 @@ export class LiveScreen {
     this.#setFollowing(isConnected && this.stickers !== null);
     element("connection").textContent = CONNECTION_TEXT[connection];
     element("connection").dataset.state = connection;
-    if (message || isConnected) element("connection-message").textContent = message;   // 重試時保留上次的說明
+    // 重試時保留上次的說明；停止、重新開始或連上時才換掉
+    if (message || isConnected || connection === "idle" || this.connection === "idle") {
+      element("connection-message").textContent = message;
+    }
+    this.connection = connection;
+    element("toggle-connection").textContent = TOGGLE_TEXT[connection] ?? "取消連線";
     element("battery").textContent = isConnected && battery !== null ? `${battery}%` : "—";
     element("last-turn").textContent = this.turns.at(-1)?.notation ?? "—";
     element("resynchronize").disabled = !isConnected;

@@ -12,6 +12,7 @@ from core.solve import Solve
 from sources.bluetooth_cube import BluetoothCube
 from storage.solve_file import append_solve, delete_solve, load_solves
 from storage.user_folder import user_history_path
+from ui.analysis_api import AnalysisApi
 from ui.app_api import AppApi
 from ui.live_api import LiveApi
 from ui.records_api import RecordsApi
@@ -35,6 +36,7 @@ def build_api(source: CubeSource, user_history: Path) -> AppApi:
         LiveApi(live_cube, source, ListenerGroup(live_cube, session)),
         SolveApi(session, history),
         RecordsApi(history, lambda solve: delete_solve(user_history, solve)),
+        AnalysisApi(history),
     )
 
 

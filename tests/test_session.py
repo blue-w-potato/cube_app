@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 
 from core.cube import Cube, parse_turn
+from core.cube_source import Connection
 from core.session import Phase, SolveSession
 from tests.test_scramble import quarter_turns
 
@@ -180,3 +181,21 @@ def test_going_back_to_solved_keeps_a_scramble_that_started_there(player):
     player.turn("R")
     player.turn("R'")
     assert player.cube.is_solved() and player.progress.steps == before
+
+
+def test_stopping_the_connection_while_solving_discards_the_solve(player):
+    player.scramble()
+    player.turn("R")
+    player.session.on_connection(Connection.DISCONNECTED, "")
+    assert player.progress.phase is Phase.SOLVING      # 可能很快就重新連上
+    player.session.on_connection(Connection.IDLE, "")
+    assert player.progress.phase is Phase.SCRAMBLING and "不計" in player.progress.notice
+    player.undo_all()
+    assert player.recorded == []
+
+
+def test_stopping_the_connection_before_the_first_turn_changes_nothing(player):
+    player.scramble()
+    player.session.on_connection(Connection.IDLE, "")
+    player.connect()
+    assert player.progress.phase is Phase.READY

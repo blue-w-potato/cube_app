@@ -214,3 +214,45 @@ def test_stop_while_searching_and_before_start(bluetooth, cube):
     bluetooth.misses = 10_000
     cube.start(Recorder())
     cube.stop()
+
+
+def test_stop_says_so_and_can_start_again(bluetooth, cube):
+    recorder = connect(cube)
+    cube.stop()
+    assert (recorder.connections[-1], recorder.messages[-1]) == (Connection.IDLE, "")
+    clients = len(bluetooth.clients)
+    time.sleep(0.1)
+    assert len(bluetooth.clients) == clients         # 不會自己重連
+    assert connect(cube).states == [SOLVED_FACELETS]
+
+
+@pytest.fixture
+def impatient_cube():
+    cube = BluetoothCube(retry_seconds=0.02, reply_seconds=0.08, give_up_seconds=0.3)
+    yield cube
+    cube.stop()
+
+
+def test_gives_up_when_the_cube_is_not_found(bluetooth, impatient_cube):
+    bluetooth.misses = 10_000
+    recorder, started = Recorder(), time.monotonic()
+    impatient_cube.start(recorder)
+    wait_for(lambda: Connection.IDLE in recorder.connections)
+    assert 0.25 < time.monotonic() - started < 1
+    assert "已停止" in recorder.messages[-1] and "找不到方塊" in recorder.messages[-1]
+    bluetooth.misses = 0
+    assert connect(impatient_cube).states == [SOLVED_FACELETS]
+
+
+def test_waits_again_after_losing_the_connection(bluetooth, impatient_cube):
+    recorder = connect(impatient_cube)
+    time.sleep(0.5)                                  # 連上之後不受逾時限制
+    assert recorder.connections[-1] is Connection.CONNECTED
+    bluetooth.misses, dropped = 10_000, time.monotonic()
+    bluetooth.clients[0].drop()
+    wait_for(lambda: Connection.IDLE in recorder.connections)
+    assert time.monotonic() - dropped > 0.25
+
+
+def test_default_patience_is_30_seconds():
+    assert BluetoothCube()._give_up_seconds == 30

@@ -15,6 +15,8 @@ class FakeSource:
         self.listener = listener
 
     def stop(self):
+        if self.listener:
+            self.listener.on_connection(Connection.IDLE, "")
         self.listener = None
 
     def request_state(self):
@@ -73,3 +75,12 @@ def test_resynchronize_and_mark_solved(live):
     assert source.state_requests == 1
     api.mark_solved()
     assert live.state.start_facelets == other.state.start_facelets == SOLVED_FACELETS
+
+
+def test_disconnect(live):
+    source = FakeSource()
+    api = LiveApi(live, source, live)
+    api.connect()
+    source.listener.on_connection(Connection.CONNECTED, "")
+    api.disconnect()
+    assert source.listener is None and api.get_update(0, 0)["connection"] == "idle"

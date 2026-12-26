@@ -65,7 +65,10 @@ class SolveSession:
     # ── CubeListener ──
 
     def on_connection(self, connection: Connection, message: str) -> None:
-        """斷線不必處理：重連後會收到方塊的樣子，那時才知道有沒有漏掉轉動。"""
+        """短暫斷線不必處理：重連後會收到方塊的樣子，那時才知道有沒有漏掉轉動。"""
+        with self._lock:
+            if connection is Connection.IDLE and self._phase is Phase.SOLVING:
+                self._begin_scramble("連線已停止，這次不計")
 
     def on_battery(self, percent: int) -> None:
         """流程用不到電量。"""

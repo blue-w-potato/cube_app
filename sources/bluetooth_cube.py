@@ -1,12 +1,15 @@
 """透過藍牙連接真方塊。實作 CubeSource。
 
 藍牙在自己的執行緒執行，流程是：掃描 → 連線 → 確認金鑰 → 接收，斷線就從頭再來。
+太久沒連上，或有人要求停止時，執行緒就結束。
 """
 from __future__ import annotations
 
 import asyncio
 import threading
 import time
+from collections.abc import Callable
+from contextlib import suppress
 
 from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
@@ -23,9 +26,10 @@ _SCAN_SECONDS = 10.0
 
 
 class BluetoothCube:
-    def __init__(self, retry_seconds: float = 2.0, reply_seconds: float = 1.5):
+    def __init__(self, retry_seconds: float = 2.0, reply_seconds: float = 1.5, give_up_seconds: float = 30.0):
         self._retry_seconds = retry_seconds
         self._reply_seconds = reply_seconds
+        self._give_up_seconds = give_up_seconds
         self._thread: threading.Thread | None = None
 
     # ── CubeSource：由其他執行緒呼叫 ──
@@ -35,36 +39,50 @@ class BluetoothCube:
             return
         self._listener = listener
         self._is_ready = threading.Event()
-        self._thread = threading.Thread(target=lambda: asyncio.run(self._run()), name="bluetooth", daemon=True)
+        self._thread = threading.Thread(target=self._work, name="bluetooth", daemon=True)
         self._thread.start()
         self._is_ready.wait()
 
     def stop(self) -> None:
-        if not self._thread:
-            return
-        self._loop.call_soon_threadsafe(self._main_task.cancel)
-        self._thread.join(timeout=5)
-        self._thread = None
+        thread = self._thread
+        if thread:
+            self._call(self._main_task.cancel)
+            thread.join(timeout=5)
 
     def request_state(self) -> None:
         if self._thread:
-            self._loop.call_soon_threadsafe(self._state_wanted.set)
+            self._call(self._state_wanted.set)
+
+    def _call(self, function: Callable[[], object]) -> None:
+        """請藍牙執行緒執行 function。"""
+        with suppress(RuntimeError):               # 剛好自己結束了，沒有事情要做
+            self._loop.call_soon_threadsafe(function)
 
     # ── 以下都在藍牙執行緒 ──
 
-    async def _run(self) -> None:
+    def _work(self) -> None:
+        message = asyncio.run(self._run())
+        self._thread = None                        # 先清掉再通知，收到通知的人才能立刻重新開始
+        self._listener.on_connection(Connection.IDLE, message)
+
+    async def _run(self) -> str:
+        """一直重試到有人要求停止，或太久沒連上。回傳停止的原因，給使用者看。"""
         self._loop = asyncio.get_running_loop()
         self._main_task = asyncio.current_task()
         self._state_wanted = asyncio.Event()       # 需要方塊回報狀態時設定
         self._state_received = asyncio.Event()
-        self._is_ready.set()
+        message = ""
         try:
-            while True:
-                message = await self._run_once()
-                self._listener.on_connection(Connection.DISCONNECTED, message)
-                await asyncio.sleep(self._retry_seconds)
+            async with asyncio.timeout(self._give_up_seconds) as self._patience:
+                self._is_ready.set()
+                while True:
+                    message = await self._run_once()
+                    self._listener.on_connection(Connection.DISCONNECTED, message)
+                    await asyncio.sleep(self._retry_seconds)
+        except TimeoutError:
+            return f"{self._give_up_seconds:g} 秒內沒有連上方塊，已停止。{message}"
         except asyncio.CancelledError:
-            pass                                   # stop() 要求結束
+            return ""                              # stop() 要求結束
 
     async def _run_once(self) -> str:
         """掃描並連線一次，直到斷線為止。回傳結束的原因，給使用者看。"""
@@ -83,12 +101,14 @@ class BluetoothCube:
         async with BleakClient(device, disconnected_callback=lambda _: disconnected.set()) as client:
             if not await self._find_working_key(client, macs):
                 return "方塊沒有回應：請確認它沒有連著其他裝置"
+            self._patience.reschedule(None)        # 連上之後不限時間
             self._listener.on_connection(Connection.CONNECTED, "")
             while not disconnected.is_set():
                 await _wait_for_any(disconnected, self._state_wanted)
                 if self._state_wanted.is_set() and not disconnected.is_set():
                     self._state_wanted.clear()
                     await self._send(client, STATUS)
+        self._patience.reschedule(self._loop.time() + self._give_up_seconds)
         return "連線中斷，正在重新連線"
 
     async def _find_working_key(self, client, macs: list[str]) -> bool:
