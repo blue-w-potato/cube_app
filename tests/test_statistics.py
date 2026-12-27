@@ -7,7 +7,8 @@ from core.statistics import summarize
 
 def lasting(seconds, moves=2):
     times = [seconds * index / (moves - 1) for index in range(moves)]
-    return Solve(None, SOLVED_FACELETS, tuple(TimedMove("R", time) for time in times))
+    return Solve(None, SOLVED_FACELETS, tuple(
+        TimedMove("RU"[index % 2], time) for index, time in enumerate(times)))    # 換面轉，不會變成半轉
 
 
 def averages(seconds):

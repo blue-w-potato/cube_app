@@ -95,7 +95,7 @@ def app(tmp_path):
 def test_exe_works_on_its_own(app):
     process, page, records = app
     assert page.js("document.querySelectorAll('#solve-list button').length") == 6
-    page.js("app.replay.player.seekToTurn(app.replay.replay.turns.length)")
+    page.js("app.replay.player.seekToStep(app.replay.replay.steps.length)")
     faces = page.js("JSON.stringify(app.view.readStickers())")
     assert faces and page.js("document.querySelectorAll('#stage-list button').length") == 7
     hosts = page.js("performance.getEntriesByType('resource').map(item => new URL(item.name).hostname)")

@@ -1,7 +1,7 @@
 // 階段面板：畫出各階段的長短與停頓位置，並回報使用者點了哪一段。不知道播放器的存在。
 
 export class StagePanel {
-  /** onSelect(turnCount)：使用者想跳到「轉完第幾步」的時刻。 */
+  /** onSelect(stepCount)：使用者想跳到「轉完第幾步」的時刻。 */
   constructor({ bar, list, message }, onSelect) {
     this.bar = bar;
     this.list = list;
@@ -15,7 +15,7 @@ export class StagePanel {
     this.stages = stages;
     this.message.hidden = stages.length > 0;
     this.bar.replaceChildren(
-      ...stages.filter((stage) => !isSkipped(stage)).map((stage) => this.#createSegment(stage, timeline)),
+      ...stages.filter((stage) => !stage.isSkipped).map((stage) => this.#createSegment(stage, timeline)),
       ...(stages.length ? pauses.map((pause) => createPauseMark(pause, timeline)) : []),
     );
     const longest = Math.max(...stages.map(secondsOf));
@@ -23,9 +23,9 @@ export class StagePanel {
     this.list.replaceChildren(...this.cards);
   }
 
-  highlight(turnsDone) {
+  highlight(stepsDone) {
     this.stages.forEach((stage, index) => {
-      const isCurrent = stage.startTurn <= turnsDone && turnsDone < stage.endTurn;
+      const isCurrent = stage.startStep <= stepsDone && stepsDone < stage.endStep;
       this.cards[index].setAttribute("aria-current", isCurrent ? "step" : "false");
     });
   }
@@ -35,31 +35,30 @@ export class StagePanel {
     segment.className = "segment";
     segment.title = describe(stage);
     placeOnTimeline(segment, stage, timeline);
-    segment.addEventListener("click", () => this.onSelect(stage.startTurn));
+    segment.addEventListener("click", () => this.onSelect(stage.startStep));
     return segment;
   }
 
   #createCard(stage, longest) {
     const card = document.createElement("button");
-    card.disabled = isSkipped(stage);
+    card.disabled = stage.isSkipped;
     card.title = describe(stage);
     card.append(
       createText("span", stage.name),
-      createText("strong", isSkipped(stage) ? "跳過" : secondsOf(stage).toFixed(2)),
+      createText("strong", stage.isSkipped ? "跳過" : secondsOf(stage).toFixed(2)),
       createSplitBar(stage, longest),
-      createText("small", isSkipped(stage) ? "" : `停頓 ${stage.pausedSeconds.toFixed(1)}`),
+      createText("small", stage.isSkipped ? "" : `停頓 ${stage.pausedSeconds.toFixed(1)}`),
     );
-    card.addEventListener("click", () => this.onSelect(stage.startTurn));
+    card.addEventListener("click", () => this.onSelect(stage.startStep));
     return card;
   }
 }
 
 const secondsOf = (stage) => stage.endSeconds - stage.startSeconds;
-const isSkipped = (stage) => stage.startTurn === stage.endTurn;
 
 function describe(stage) {
-  if (isSkipped(stage)) return `${stage.name}：完成前一階段時已同時完成`;
-  return `${stage.name}：${secondsOf(stage).toFixed(2)} 秒，${stage.endTurn - stage.startTurn} 步\n`
+  if (stage.isSkipped) return `${stage.name}：完成前一階段時已同時完成`;
+  return `${stage.name}：${secondsOf(stage).toFixed(2)} 秒，${stage.endStep - stage.startStep} 步\n`
     + `轉動 ${stage.turningSeconds.toFixed(2)} 秒，停頓 ${stage.pausedSeconds.toFixed(2)} 秒`;
 }
 

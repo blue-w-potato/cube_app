@@ -20,7 +20,7 @@ export class ReplayScreen {
     this.player = new Player(() => this.#refresh());
     this.stagePanel = new StagePanel(
       { bar: element("stage-bar"), list: element("stage-list"), message: element("stage-message") },
-      (turnCount) => this.player.seekToTurn(turnCount),
+      (stepCount) => this.player.seekToStep(stepCount),
     );
     this.#connectControls();
   }
@@ -63,14 +63,14 @@ export class ReplayScreen {
     const replay = await this.api.get_replay(id);
     if (this.selectedId !== id) return;      // 等待時又選了別筆
     this.replay = replay;
-    const { turns, stages, pauses } = this.replay;
-    const end = turns.at(-1).seconds;
+    const { steps, stages, pauses } = this.replay;
+    const end = steps.at(-1).seconds;
     // 時間軸用整數毫秒：瀏覽器會截短小數，拖到底時最後一步會轉不完
     element("timeline").min = Math.floor(this.player.start * 1000);
     element("timeline").max = Math.ceil(end * 1000);
     this.stagePanel.load(stages, pauses, { start: this.player.start, end });
-    if (this.isActive) this.view.load(this.replay.stickers, turns);
-    this.player.load(turns.map((turn) => turn.seconds));
+    if (this.isActive) this.view.load(this.replay.stickers, steps);
+    this.player.load(steps.map((step) => step.seconds));
     for (const button of element("solve-list").children) {
       button.setAttribute("aria-pressed", String(button.dataset.id === String(id)));
     }
@@ -86,7 +86,7 @@ export class ReplayScreen {
     if (solveId !== null) {
       await this.selectSolve(solveId);
     } else if (this.replay) {
-      this.view.load(this.replay.stickers, this.replay.turns);  // 方塊可能被另一個畫面用過
+      this.view.load(this.replay.stickers, this.replay.steps);  // 方塊可能被另一個畫面用過
       this.#refresh();
     }
   }
@@ -120,14 +120,14 @@ export class ReplayScreen {
   #refresh() {
     if (!this.isActive || !this.replay) return;
     const { player } = this;
-    const done = player.turnsDone;
-    this.view.show(done, player.nextTurnProgress);
+    const done = player.stepsDone;
+    this.view.show(done, player.nextStepProgress);
     this.stagePanel.highlight(done);
     element("timeline").value = Math.round(player.position * 1000);
     element("time").textContent =
       `${Math.max(player.position, 0).toFixed(2)} / ${player.end.toFixed(2)} 秒`;
     element("turn").textContent =
-      `第 ${done} / ${player.turnCount} 步　${done ? this.replay.turns[done - 1].notation : "打亂狀態"}`;
+      `第 ${done} / ${player.stepCount} 步　${done ? this.replay.steps[done - 1].notation : "打亂狀態"}`;
     element("play").textContent = player.isPlaying ? "暫停" : "播放";
   }
 
@@ -143,7 +143,7 @@ export class ReplayScreen {
     tps.textContent = `${solve.tps?.toFixed(2) ?? "—"} TPS`;
     headline.append(result, tps);
     const details = document.createElement("small");
-    details.textContent = `${solve.solvedAt}　${solve.moveCount} 步　停頓 ${solve.pauseCount} 次`;
+    details.textContent = `${solve.solvedAt}　${solve.stepCount} 步　停頓 ${solve.pauseCount} 次`;
     button.append(headline, details);
     button.addEventListener("click", () => this.selectSolve(solve.id));
     return button;
@@ -153,7 +153,7 @@ export class ReplayScreen {
     const { player } = this;
     const stepBy = (count) => {
       player.pause();
-      player.seekToTurn(player.turnsDone + count);
+      player.seekToStep(player.stepsDone + count);
     };
     element("play").addEventListener("click", () => (player.isPlaying ? player.pause() : player.play()));
     element("restart").addEventListener("click", () => { player.seek(player.start); player.play(); });

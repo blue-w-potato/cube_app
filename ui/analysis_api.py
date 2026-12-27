@@ -50,7 +50,7 @@ def _stage(name: str) -> _Topic:
 _KIND_ROWS = ({"trend": "成績趨勢", "distribution": "成績分布"},)
 _TOPIC_ROWS = (
     {
-        "turns": _Topic("步數", _each(lambda solve: len(solve.moves)), bar_width=5, unit="步", decimals=0,
+        "steps": _Topic("步數", _each(lambda solve: len(solve.steps)), bar_width=5, unit="步", decimals=0,
                         changes=("少", "多")),
         "single": _Topic("單次成績", _each(lambda solve: solve.seconds), bar_width=1),
         "ao5": _average(5),

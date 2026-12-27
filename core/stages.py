@@ -19,11 +19,18 @@ _CROSS, _F2L, _OLL = 1, 5, 6
 @dataclass(frozen=True)
 class Stage:
     name: str
-    start_turn: int            # 從轉完第幾步之後開始
-    end_turn: int              # 到轉完第幾步為止；和 start_turn 相同表示跳過
+    start_turn: int            # 從第幾次轉動之後開始
+    end_turn: int              # 到第幾次轉動為止
+    start_step: int            # 換算成步；跨越兩階段的半轉算前一階段
+    end_step: int
     start_seconds: float
     end_seconds: float
     paused_seconds: float
+
+    @property
+    def is_skipped(self) -> bool:
+        """完成前一階段時，這一階段也同時完成了。"""
+        return self.start_turn == self.end_turn
 
     @property
     def seconds(self) -> float:
@@ -42,7 +49,7 @@ def split_stages(solve: Solve) -> tuple[Stage, ...]:
 
     progress_by_face = _progress_by_face(states)
     # 從十字到 F2L 一路領先的那一面就是底面，因此十字用哪個顏色都可以。
-    # 不能只比 F2L：最後一層整個跳過時，旁邊的面會早一步看起來像完成了
+    # 不能只比 F2L：最後一層整個跳過時，旁邊的面會早一次轉動看起來像完成了
     progress = min(progress_by_face.values(), key=lambda progress: sum(
         _first_reach(progress, number) for number in range(_CROSS, _F2L + 1)))
 
@@ -50,11 +57,12 @@ def split_stages(solve: Solve) -> tuple[Stage, ...]:
     ends = [_first_reach(progress, number) for number in range(_CROSS, _OLL + 1)]
     ends.append(len(solve.moves))
     starts = [0, *ends[:-1]]
-    return tuple(_build_stage(solve, *stage) for stage in zip(STAGE_NAMES, starts, ends, strict=True))
+    first_turns = [step.first_turn for step in solve.steps]
+    return tuple(_build_stage(solve, first_turns, *stage) for stage in zip(STAGE_NAMES, starts, ends, strict=True))
 
 
 def _states(solve: Solve) -> Iterator[Cube]:
-    """依序產生打亂後，以及每轉完一步的方塊。"""
+    """依序產生打亂後，以及每次轉動之後的方塊。"""
     cube = Cube(solve.scramble)
     yield cube
     for move in solve.moves:
@@ -63,12 +71,17 @@ def _states(solve: Solve) -> Iterator[Cube]:
         yield cube
 
 
-def _build_stage(solve: Solve, name: str, start_turn: int, end_turn: int) -> Stage:
+def _build_stage(solve: Solve, first_turns: list[int], name: str, start_turn: int, end_turn: int) -> Stage:
     def finished_at(turn_count: int) -> float:
         return solve.moves[turn_count - 1].seconds if turn_count else 0.0
 
+    def steps_until(turn_count: int) -> int:
+        """切點落在半轉中間時，等那一步轉完；取最後轉完的，是因為半轉可能夾著對面的步。"""
+        return max((number for number, first_turn in enumerate(first_turns, 1) if first_turn <= turn_count), default=0)
+
     return Stage(
-        name, start_turn, end_turn, finished_at(start_turn), finished_at(end_turn),
+        name, start_turn, end_turn, steps_until(start_turn), steps_until(end_turn),
+        finished_at(start_turn), finished_at(end_turn),
         paused_seconds=sum(
             pause.seconds for pause in solve.pauses if start_turn <= pause.before_turn < end_turn),
     )
@@ -98,7 +111,7 @@ def _stages_done(stickers: list, misplaced: set[Vector], bottom: Vector) -> int:
 
 
 def _first_reach(progress: list[int], number: int) -> int:
-    """第一次完成第 number 個階段時，轉完了幾步。"""
+    """第一次完成第 number 個階段時，轉了幾次。"""
     return next(turn_count for turn_count, done in enumerate(progress) if done >= number)
 
 

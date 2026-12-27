@@ -21,9 +21,9 @@ async function start() {
       await Promise.all([statistics.refresh(), replay.noticeNewSolve(), analysis.noticeNewSolve()]);
       return statistics.bestId === id && statistics.count > 1;
     },
-    onOpenReplay: async (id, turnCount) => {
+    onOpenReplay: async (id, stepCount) => {
       await open("replay", id);
-      replay.player.seekToTurn(turnCount);
+      replay.player.seekToStep(stepCount);
     },
   });
   const screens = {

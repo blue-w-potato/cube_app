@@ -1,9 +1,11 @@
 """提供重播資料給 JavaScript。"""
 from __future__ import annotations
 
+from core.cube import parse_turn
 from core.history import SolveHistory
-from core.solve import Pause, Solve, TimedMove
+from core.solve import Pause, Solve
 from core.stages import Stage, split_stages
+from core.steps import Step
 from ui.payloads import stickers_payload, turn_payload
 
 
@@ -30,7 +32,8 @@ class ReplayApi:
         solve = self._history.get(solve_id)
         return {
             "stickers": stickers_payload(solve.scramble),
-            "turns": [_turn(move) for move in solve.moves],
+            "steps": [_step(step) for step in solve.steps],
+            "tps": solve.tps,
             "pauses": [_pause(pause) for pause in solve.pauses],
             "stages": [_stage(stage) for stage in split_stages(solve)],
         }
@@ -41,14 +44,17 @@ def _summary(solve_id: int, solve: Solve) -> dict:
         "id": solve_id,
         "solvedAt": solve.solved_at.strftime("%Y-%m-%d %H:%M") if solve.solved_at else "時間不明",
         "seconds": solve.seconds,
-        "moveCount": len(solve.moves),
+        "stepCount": len(solve.steps),
         "pauseCount": len(solve.pauses),
         "tps": solve.tps,
     }
 
 
-def _turn(move: TimedMove) -> dict:
-    return {**turn_payload(move.notation), "seconds": move.seconds}
+def _step(step: Step) -> dict:
+    payload = turn_payload(step.notation)
+    # R' R' 也叫 R2，但畫面要照實際的方向轉，所以由每次轉動相加
+    quarter_turns = sum(parse_turn(turn.notation).quarter_turns for turn in step.turns)
+    return {**payload, "quarterTurns": quarter_turns, "seconds": step.seconds}
 
 
 def _pause(pause: Pause) -> dict:
@@ -58,8 +64,9 @@ def _pause(pause: Pause) -> dict:
 def _stage(stage: Stage) -> dict:
     return {
         "name": stage.name,
-        "startTurn": stage.start_turn,
-        "endTurn": stage.end_turn,
+        "startStep": stage.start_step,
+        "endStep": stage.end_step,
+        "isSkipped": stage.is_skipped,
         "startSeconds": stage.start_seconds,
         "endSeconds": stage.end_seconds,
         "pausedSeconds": stage.paused_seconds,

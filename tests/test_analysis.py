@@ -89,12 +89,12 @@ def test_starts_with_the_trend_of_single_solves(solves):
     assert {name: choice["title"] for name, choice in start.items()} == {"kind": "成績趨勢", "topic": "單次成績"}
 
 
-def test_turn_count_agrees_with_tps(solves):
+def test_step_count_agrees_with_tps(solves):
     api = api_for(solves)
     counts, tps = trend(api, "步數"), trend(api, "TPS")
-    assert [point["value"] for point in counts["points"]] == [len(solve.moves) for solve in solves]
+    assert [point["value"] for point in counts["points"]] == [len(solve.steps) for solve in solves]
     assert counts["points"][0]["value"] / solves[0].seconds == pytest.approx(tps["points"][0]["value"])
-    assert counts["summary"]["best"]["value"] == min(len(solve.moves) for solve in solves)
+    assert counts["summary"]["best"]["value"] == min(len(solve.steps) for solve in solves)
     assert (counts["unit"], counts["decimals"], tps["decimals"]) == ("步", 0, 2)
 
 

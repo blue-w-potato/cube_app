@@ -14,7 +14,7 @@ const element = (id) => document.getElementById(id);
 export class SolvePanel {
   /**
    * onFinished(id)：多了一筆紀錄；回傳它是不是打破了之前的最快紀錄。
-   * onOpenReplay(id, turnCount)：使用者想看這次的重播，從轉完第幾步開始。
+   * onOpenReplay(id, stepCount)：使用者想看這次的重播，從轉完第幾步開始。
    */
   constructor({ solveApi, replayApi }, { onFinished, onOpenReplay }) {
     this.solveApi = solveApi;
@@ -24,7 +24,7 @@ export class SolvePanel {
     this.solveId = null;
     this.stagePanel = new StagePanel(
       { bar: element("result-bar"), list: element("result-stages"), message: element("result-message") },
-      (turnCount) => onOpenReplay(this.solveId, turnCount),
+      (stepCount) => onOpenReplay(this.solveId, stepCount),
     );
     element("restart-solve").addEventListener("click", () => this.solveApi.restart());
     element("open-replay").addEventListener("click", () => onOpenReplay(this.solveId, 0));
@@ -78,10 +78,10 @@ export class SolvePanel {
     });
   }
 
-  #showResult({ stages, pauses, turns }) {
-    const seconds = turns.at(-1).seconds;
+  #showResult({ stages, pauses, steps, tps }) {
+    const seconds = steps.at(-1).seconds;
     element("result-summary").textContent =
-      `上一次 ${seconds.toFixed(2)} 秒　${turns.length} 步　${(turns.length / seconds).toFixed(2)} TPS　停頓 ${pauses.length} 次`;
+      `上一次 ${seconds.toFixed(2)} 秒　${steps.length} 步　${tps?.toFixed(2) ?? "—"} TPS　停頓 ${pauses.length} 次`;
     this.stagePanel.load(stages, pauses, { start: 0, end: seconds });
   }
 }

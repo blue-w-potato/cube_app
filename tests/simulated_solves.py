@@ -20,6 +20,12 @@ def solve_by(moves, times=None, solved_at=None):
     return Solve(solved_at, cube.facelets(), tuple(map(TimedMove, moves, times)))
 
 
+def crossing_solve():
+    """F2L 最後的 R' 和 OLL 開頭的 R' 連成半轉。每次轉動間隔 0.4 秒，兩組半轉間隔 0.1 秒。"""
+    moves = ["D", "R", "U", "R'", "R'", "U'", "R", "U'", "R'", "U", "U", "R"]
+    return solve_by(moves, [0, 0.4, 0.8, 1.2, 1.3, 1.7, 2.0, 2.4, 2.8, 3.2, 3.3, 3.7])
+
+
 def simulated_solves(count, seed=1):
     random = Random(seed)
     start = datetime(2026, 1, 1, 20, 0)
@@ -31,7 +37,7 @@ def _simulate(random, solved_at):
     for pair in random.sample(_PAIRS, len(_PAIRS)):
         moves += [random.choice(["U", "U'", "U2"]), *pair]
     moves += [random.choice(["U", "U'"]), *SUNE, *T_PERM]
-    # 真方塊把 180 度回報成兩步
+    # 真方塊把 180 度回報成兩次轉動
     moves = [turn for move in moves for turn in ([move[0]] * 2 if move.endswith("2") else [move])]
 
     pace, now, times = random.uniform(0.2, 0.36), 0.0, [0.0]

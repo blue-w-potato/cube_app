@@ -3,6 +3,7 @@
 會有一個視窗短暫出現，請不要在測試期間操作它。
 """
 import ctypes
+import json
 import time
 import winreg
 
@@ -10,16 +11,16 @@ import pytest
 import webview
 
 from core.analysis import points_of, trend_of
-from core.cube import Cube, parse_turn
+from core.cube import SOLVED_FACELETS, Cube, parse_turn
 from core.cube_source import Connection
 from core.history import SolveHistory
 from core.listener_group import ListenerGroup
 from core.live_cube import LiveCube
 from core.session import SolveSession
-from core.solve import Solve
+from core.solve import Solve, TimedMove
 from core.stages import split_stages
 from core.statistics import summarize
-from tests.simulated_solves import simulated_solves
+from tests.simulated_solves import crossing_solve, simulated_solves, solve_by
 from tests.test_app import play_one_solve
 from tests.test_analysis import KINDS, TOPIC_ROWS, TOPICS
 from tests.test_live_cube import FakeSource
@@ -87,27 +88,27 @@ def _wait(window, expression, timeout=8):
 
 def _collect(window, solves, source, api):
     js = window.evaluate_js
-    _wait(window, "Boolean(window.app && window.app.replay.player.turnCount)")
+    _wait(window, "Boolean(window.app && window.app.replay.player.stepCount)")
     data = {"bounds": window_bounds(window), "rows": js(_ROWS), "statistics": js(_STATISTICS),
             "problems": js("document.querySelector('#problems').textContent")}
 
     # 分批在網頁裡跑完再一次取回，省下逐筆跨語言等待的時間
     data["facelets"] = []
-    counts = [len(solve.moves) for solve in solves]
+    counts = [len(solve.steps) for solve in solves]
     for first in range(0, len(solves), 50):
         ids = list(range(first, min(first + 50, len(solves))))
         js(f"window.checked = null; (async () => {{ const batch = [];"
            f" for (const id of {ids}) {{ await app.replay.selectSolve(id);"
-           f" const all = app.replay.player.turnCount, half = Math.floor(all / 2);"
-           f" batch.push([0, half, all, half].map(count => {{ app.replay.player.seekToTurn(count);"
+           f" const all = app.replay.player.stepCount, half = Math.floor(all / 2);"
+           f" batch.push([0, half, all, half].map(count => {{ app.replay.player.seekToStep(count);"
            f" return app.view.readStickers(); }})); }} window.checked = batch; }})(); null")
         _wait(window, "window.checked !== null", timeout=20)
         data["facelets"] += js("window.checked")
-    assert js("app.replay.player.turnCount") == counts[-1]
+    assert js("app.replay.player.stepCount") == counts[-1]
 
     click = lambda selector: js(f"document.querySelector('{selector}').click()")
     position = lambda: js("app.replay.player.position")
-    turns = lambda: js("app.replay.player.turnsDone")
+    steps = lambda: js("app.replay.player.stepsDone")
 
     click("#restart")
     data["after_restart"] = (position(), js("app.replay.player.isPlaying"))
@@ -117,16 +118,16 @@ def _collect(window, solves, source, api):
     time.sleep(0.3)
     data["paused"] = (paused_at, position())
 
-    js("app.replay.player.seekToTurn(5)")
+    js("app.replay.player.seekToStep(5)")
     click("#next")
-    data["next"] = turns()
+    data["next"] = steps()
     click("#previous")
-    data["previous"] = turns()
+    data["previous"] = steps()
     data["steps"] = _collect_steps(js)
 
     data["speeds"] = {}
     for speed in ("0.5", "4"):
-        js(f"app.replay.player.seekToTurn(0); const s = document.querySelector('#speed');"
+        js(f"app.replay.player.seekToStep(0); const s = document.querySelector('#speed');"
            f" s.value = '{speed}'; s.dispatchEvent(new Event('change')); null")
         # 時鐘用網頁自己的，避免跨語言呼叫的延遲影響量測
         js("window.t0 = performance.now(); window.p0 = app.replay.player.position; app.replay.player.play(); null")
@@ -137,13 +138,14 @@ def _collect(window, solves, source, api):
 
     js("{ const t = document.querySelector('#timeline'); t.value = t.max;"
        " t.dispatchEvent(new Event('input')); } null")
-    data["timeline_end"] = js("app.replay.player.turnsDone === app.replay.player.turnCount")
+    data["timeline_end"] = js("app.replay.player.stepsDone === app.replay.player.stepCount")
 
     data["orientations"] = [js(_ORIENTATION)]
     data["stages"] = _collect_stages(js, window, solves)
+    data["half_turn"] = _collect_half_turn(js, window)
     data["analysis"] = _collect_analysis(js, window)
     data["live"] = _collect_live(js, window, solves[0], source)
-    data["solve"] = _collect_solve(js, window, source)
+    data["solve"] = _collect_solve(js, window, source, api)
     data["scroll"] = _collect_scroll(js, window, source, api)
     data["delete"] = _collect_delete(js, window)
     data["background"] = _collect_background(js, window, source, api)
@@ -169,17 +171,17 @@ def window_bounds(window):
 
 def _collect_steps(js):
     """讓第 5、6、7 步的時間相同，用按鈕走到底再走回來。"""
-    return js("""(() => { const { player } = app.replay, original = player.turnTimes, walked = [];
+    return js("""(() => { const { player } = app.replay, original = player.stepTimes, walked = [];
         player.load(original.map((time, index) => (index === 5 || index === 6 ? original[4] : time)));
         for (const name of ['next', 'previous']) {
-          for (let count = 0; count < player.turnCount; count += 1) {
-            document.querySelector(`#${name}`).click(); walked.push(player.turnsDone);
+          for (let count = 0; count < player.stepCount; count += 1) {
+            document.querySelector(`#${name}`).click(); walked.push(player.stepsDone);
           }
         }
-        player.seekToTurn(5); player.play(); player.pause();
-        const { count, turnCount } = { count: player.turnsDone, turnCount: player.turnCount };
+        player.seekToStep(5); player.play(); player.pause();
+        const { count, stepCount } = { count: player.stepsDone, stepCount: player.stepCount };
         player.load(original);
-        return { walked, count, turnCount }; })()""")
+        return { walked, count, stepCount }; })()""")
 
 
 def _collect_scroll(js, window, source, api):
@@ -200,24 +202,24 @@ def _collect_scroll(js, window, source, api):
 def _collect_background(js, window, source, api):
     """停在別的分頁時解題：原本沒有紀錄、正在看重播、正在看分析。"""
     rows = "document.querySelectorAll('#solve-list button').length"
-    shown = """[document.querySelector('#solve-count').textContent, app.replay.selectedId, app.replay.player.turnsDone,
+    shown = """[document.querySelector('#solve-count').textContent, app.replay.selectedId, app.replay.player.stepsDone,
         document.querySelector('#solve-list [aria-pressed=true]').dataset.id, document.querySelector('#solve-list').scrollTop,
         document.activeElement.dataset.id ?? '']"""
     js("document.querySelector('[data-open=replay]').click()")
     _wait(window, "app.replay.isActive")
     play_one_solve(api, source)
-    _wait(window, f"{rows} === 1 && app.replay.player.turnCount && !document.body.hasAttribute('data-empty')", timeout=1.5)
+    _wait(window, f"{rows} === 1 && app.replay.player.stepCount && !document.body.hasAttribute('data-empty')", timeout=1.5)
     first = api.solve.get_progress()["lastSolveId"]
     _wait(window, f"app.replay.selectedId === {first} && Boolean(app.replay.replay)")
     result = {"first": (first, js("app.replay.selectedId"))}
 
-    js("app.replay.player.seekToTurn(7); document.querySelector('#solve-list button').focus(); null")
+    js("app.replay.player.seekToStep(7); document.querySelector('#solve-list button').focus(); null")
     before = js(shown)
     play_one_solve(api, source)
     _wait(window, f"{rows} === 2 && document.querySelector('#mean').textContent !== '—'", timeout=1.5)
     result["watching"] = (before, js(shown))
 
-    js("app.replay.player.seekToTurn(3); app.replay.player.play(); null")
+    js("app.replay.player.seekToStep(3); app.replay.player.play(); null")
     play_one_solve(api, source)
     _wait(window, f"{rows} === 3", timeout=1.5)
     result["still_playing"] = js("[app.replay.player.isPlaying, app.replay.selectedId]")
@@ -256,22 +258,66 @@ def _collect_background(js, window, source, api):
 
 def _collect_stages(js, window, solves):
     """挑一筆七段都有的紀錄，逐一點擊每個階段；再選沒解完的那筆。"""
-    chosen = next(i for i, s in enumerate(solves) if all(x.end_turn > x.start_turn for x in split_stages(s)))
+    chosen = next(i for i, s in enumerate(solves) if all(x.end_step > x.start_step for x in split_stages(s)))
     select = "window.ready = false; app.replay.selectSolve(%d).then(() => { window.ready = true; }); null"
     js(select % chosen)
     _wait(window, "window.ready")
     cards = "[...document.querySelectorAll('#stage-list button')]"
     result = {"chosen": chosen, "seconds": js(cards + ".map(c => c.querySelector('strong').textContent)")}
     result["clicked"] = js(cards + """.map(card => { card.click(); return [
-        app.replay.player.turnsDone,
+        app.replay.player.stepsDone,
         document.querySelector('#stage-list [aria-current="step"] span').textContent]; })""")
     result["marks"] = js("document.querySelectorAll('#stage-bar .pause').length")
 
     js(select % len(solves))
     _wait(window, "window.ready")
     result["unfinished"] = js("[document.querySelector('#stage-message').hidden,"
-                              " document.querySelectorAll('#stage-list button').length, app.replay.player.turnCount]")
+                              " document.querySelectorAll('#stage-list button').length, app.replay.player.stepCount]")
     return result
+
+
+def _collect_half_turn(js, window):
+    """打開跨越階段的半轉那一筆：逐步走、停在半轉中間、點擊階段。資料直接給網頁，不加進清單。"""
+    api = ReplayApi(SolveHistory([crossing_solve(), solve_by(["U", "D", "U"], [0, 0.05, 0.1])]), [])
+    crossing, no_steps = json.dumps(api.get_replay(0)), json.dumps(api.get_replay(1))
+    js("""window.half = null; (async () => {
+        const { replay, view } = app, { player } = replay, { api, selectedId } = replay;
+        const show = async (data) => {
+          replay.api = { get_replay: async () => data };
+          await replay.selectSolve(-1);
+          replay.api = api;
+        };
+        await show(%s);
+        const click = (name) => document.querySelector(name).click();
+        const label = () => document.querySelector('#turn').textContent;
+        const current = () => document.querySelector('#stage-list [aria-current=step] span')?.textContent;
+        const result = { drawn: [view.readStickers()], labels: [label()] };
+        for (let count = 0; count < player.stepCount; count += 1) {
+          click('#next'); result.drawn.push(view.readStickers()); result.labels.push(label());
+        }
+        click('#previous'); result.back = player.stepsDone;
+        player.seek(1.25);
+        result.between = [player.stepsDone, label(), current()];
+        // 轉到一半時，轉動的那一層繞軸轉了幾度（方塊自己的座標）
+        const moving = view.pieces.find(({ object, settled }) => !object.matrix.equals(settled));
+        const turned = moving.object.matrix.clone().multiply(moving.settled.clone().invert()).elements;
+        result.angle = [player.nextStepProgress, Math.atan2(turned[6], turned[5]) * 180 / Math.PI];
+        [...document.querySelectorAll('#stage-list button')][5].click();
+        result.stage = [player.stepsDone, player.position, current()];
+        result.titles = [...document.querySelectorAll('#stage-list button')].map((card) => card.title);
+        player.seek(player.start);
+        document.querySelectorAll('#stage-bar .segment')[2].dispatchEvent(new MouseEvent('click'));
+        result.segment = [player.stepsDone, current()];
+
+        await show(%s);                       // U、D、U：PLL 有秒數，但 0 步
+        const pll = [...document.querySelectorAll('#stage-list button')][6];
+        result.noSteps = [pll.disabled, pll.querySelector('strong').textContent, pll.title.includes('0 步'),
+          document.querySelectorAll('#stage-bar .segment').length];
+        await replay.selectSolve(selectedId);
+        window.half = result; })().catch((error) => { window.half = { error: String(error) }; }); null"""
+       % (crossing, no_steps))
+    _wait(window, "window.half !== null")
+    return js("window.half")
 
 
 def _collect_analysis(js, window):
@@ -396,7 +442,8 @@ def _collect_live(js, window, solve, source):
 
     # 切回重播，即時方塊在背景轉了一步，再切回來
     js("document.querySelector('[data-open=replay]').click()")
-    result["replay_again"] = js("(app.replay.player.seekToTurn(0), app.view.readStickers())")
+    result["replay_again"] = js("(app.replay.player.seekToStep(0), app.view.readStickers())")
+    result["replay_again_end"] = js("(app.replay.player.seekToStep(Infinity), app.view.readStickers())")
     listener.on_turn("R", 1)
     js("document.querySelector('[data-open=live]').click()")
     _wait(window, caught_up.format(1))
@@ -430,7 +477,7 @@ def _collect_live(js, window, solve, source):
     return result
 
 
-def _collect_solve(js, window, source):
+def _collect_solve(js, window, source, api):
     """用假方塊在畫面上走完一次：轉錯、修正、打亂、計時、結果、打開重播。"""
     text = lambda name: js(f"document.querySelector('#{name}').textContent")
     phase = "document.querySelector('#solve-panel').dataset.phase === '{}'"
@@ -466,19 +513,38 @@ def _collect_solve(js, window, source):
     _wait(window, phase.format("solving"))
     time.sleep(0.3)
     result["timer"] = (float(text("timer")), time.perf_counter() - player.time)
+    for _ in range(4):                             # 很快的四次，是兩步半轉；轉完等於沒轉
+        player.turn("U", gap=0.1)
     player.undo_all()
     _wait(window, "!document.querySelector('#result').hidden && " + phase.format("scrambling"))
     result["summary"] = text("result-summary")
+    result["listed"] = api.replay.get_history()["solves"][0]
     result["new_best"] = not js("document.querySelector('#new-best').hidden")
     result["best"] = text("best")
 
     # 選最後一個沒跳過的階段，確認真的跳到中間而不是開頭
     pick = "[...document.querySelectorAll('#result-stages button')].filter(card => !card.disabled).at(-1)"
     js(f"window.picked = {pick}.querySelector('span').textContent; {pick}.click(); null")
-    _wait(window, "app.replay.isActive && app.replay.player.turnsDone > 0")
+    _wait(window, "app.replay.isActive && app.replay.player.stepsDone > 0"
+                  " && document.querySelector('#stage-list [aria-current=step]')")
     result["replay"] = js("[window.picked, document.querySelector('#stage-list [aria-current=step] span').textContent,"
                           " document.querySelectorAll('#solve-list button').length,"
                           " document.querySelector('#solve-list button').getAttribute('aria-pressed')]")
+    result["row"] = js("document.querySelector('#solve-list button').textContent")
+
+    # 總秒數是 0 的紀錄沒有 TPS；資料直接給面板，看完再換回來
+    instant = Solve(None, SOLVED_FACELETS, (TimedMove("R", 0.0),))
+    js("""window.instant = null; (async () => {
+        const panel = app.solvePanel, { replayApi } = panel;
+        panel.replayApi = { get_replay: async () => (%s) };
+        panel.solveId = -1; await panel.refresh();
+        const shown = document.querySelector('#result-summary').textContent;
+        panel.replayApi = replayApi;
+        panel.solveId = -1; await panel.refresh();
+        window.instant = shown; })().catch((error) => { window.instant = String(error); }); null"""
+       % json.dumps(ReplayApi(SolveHistory([instant]), []).get_replay(0)))
+    _wait(window, "window.instant !== null")
+    result["instant"] = js("window.instant")
     return result
 
 
@@ -646,17 +712,23 @@ def test_live_status_and_buttons(observed):
 
 def test_replay_still_works_after_live(observed):
     unfinished = observed["solves"][0]             # 最後選的是沒解完的那筆，打亂狀態相同
-    assert _as_set(observed["live"]["replay_again"]) == set(Cube(unfinished.scramble).stickers())
+    cube = Cube(unfinished.scramble)
+    assert _as_set(observed["live"]["replay_again"]) == set(cube.stickers())
+    for move in unfinished.moves[:-1]:
+        cube.turn(parse_turn(move.notation))
+    assert _as_set(observed["live"]["replay_again_end"]) == set(cube.stickers())
 
 
 def test_every_solve_is_drawn_like_the_python_model(observed):
+    assert any(len(solve.steps) < len(solve.moves) for solve in observed["solves"])       # 有半轉
     for solve, (start, middle, end, back) in zip(observed["solves"], observed["facelets"], strict=True):
         cube, expected = Cube(solve.scramble), {0: solve.scramble}
-        for count, move in enumerate(solve.moves, 1):
-            cube.turn(parse_turn(move.notation))
+        for count, step in enumerate(solve.steps, 1):
+            for turn in step.turns:
+                cube.turn(parse_turn(turn.notation))
             expected[count] = cube.facelets()
-        half = len(solve.moves) // 2
-        for count, drawn in ((0, start), (half, middle), (len(solve.moves), end), (half, back)):
+        half = len(solve.steps) // 2
+        for count, drawn in ((0, start), (half, middle), (len(solve.steps), end), (half, back)):
             stickers = {(tuple(s["position"]), tuple(s["normal"]), s["color"]) for s in drawn}
             assert stickers == set(Cube(expected[count]).stickers())
 
@@ -701,14 +773,44 @@ def test_stage_panel_matches_the_analysis(observed):
     solve = observed["solves"][shown["chosen"]]
     stages = split_stages(solve)
     assert shown["seconds"] == [f"{stage.seconds:.2f}" for stage in stages]
-    assert shown["clicked"] == [[stage.start_turn, stage.name] for stage in stages]
+    assert shown["clicked"] == [[stage.start_step, stage.name] for stage in stages]
     assert shown["marks"] == len(solve.pauses)
 
 
+def test_half_turn_is_replayed_as_one_step(observed):
+    shown, solve = observed["half_turn"], crossing_solve()
+    assert "error" not in shown, shown
+    cube = Cube(solve.scramble)
+    assert _as_set(shown["drawn"][0]) == set(cube.stickers())
+    for step, drawn in zip(solve.steps, shown["drawn"][1:], strict=True):
+        for turn in step.turns:
+            cube.turn(parse_turn(turn.notation))
+        assert _as_set(drawn) == set(cube.stickers())
+    assert shown["labels"][0] == "第 0 / 10 步　打亂狀態"
+    assert shown["labels"][4] == "第 4 / 10 步　L2" and shown["back"] == 9
+
+    # 兩次 R' 之間：還沒算完成，正在連續轉 180 度，方向和 R' 相同
+    assert shown["between"] == [3, "第 3 / 10 步　D", "F2L 4"]
+    progress, angle = shown["angle"]
+    assert progress == pytest.approx(2 / 3) and angle == pytest.approx(120, abs=0.1)
+
+
+def test_clicking_a_stage_that_starts_inside_a_half_turn(observed):
+    shown = observed["half_turn"]
+    assert shown["stage"] == [4, 1.3, "OLL"]
+    assert "3 步" in shown["titles"][4] and "6 步" in shown["titles"][5]
+    assert shown["segment"] == [4, "OLL"]
+
+
+def test_stage_with_time_but_no_steps_is_not_shown_as_skipped(observed):
+    assert observed["half_turn"]["noSteps"] == [False, "0.05", True, 2]
+
+
 def test_unfinished_solve_shows_a_message_and_still_replays(observed):
-    message_hidden, cards, turn_count = observed["stages"]["unfinished"]
+    message_hidden, cards, step_count = observed["stages"]["unfinished"]
     assert not message_hidden and cards == 0
-    assert turn_count == len(observed["solves"][0].moves) - 1
+    first = observed["solves"][0]
+    assert step_count == len(Solve(None, first.scramble, first.moves[:-1]).steps)
 
 
 def test_solving_on_screen(observed):
@@ -718,7 +820,12 @@ def test_solving_on_screen(observed):
     assert shown["button"] == "取消本次"
     on_screen, actual = shown["timer"]
     assert on_screen == pytest.approx(actual, abs=0.6)
-    assert "步" in shown["summary"] and "秒" in shown["summary"]
+    listed = shown["listed"]
+    assert shown["summary"] == (f"上一次 {listed['seconds']:.2f} 秒　{listed['stepCount']} 步　"
+                                f"{listed['tps']:.2f} TPS　停頓 {listed['pauseCount']} 次")
+    assert shown["row"] == (f"{listed['seconds']:.2f} 秒{listed['tps']:.2f} TPS{listed['solvedAt']}　"
+                            f"{listed['stepCount']} 步　停頓 {listed['pauseCount']} 次")
+    assert shown["instant"] == "上一次 0.00 秒　1 步　— TPS　停頓 0 次"
 
 
 def test_clicking_a_result_stage_opens_that_replay(observed):
@@ -793,7 +900,10 @@ def test_each_choice_shows_one_chart(observed):
     assert all(row[4] == 0 and row[6] == 1 for row in lines)
     assert all(row[3] == 0 and row[4] >= 1 and row[5] == row[6] == 0 for row in bars)
     assert all(row[2] == 0 and row[7] == "" and "最佳" in row[8] for row in shown)
-    assert "最佳 46 步" in lines[0][8] and "." not in lines[0][8].split("平均")[0]     # 步數是整數
+    first = observed["solves"][0]
+    unfinished = Solve(None, first.scramble, first.moves[:-1])
+    fewest = min(len(solve.steps) for solve in [*observed["solves"], unfinished])
+    assert f"最佳 {fewest} 步" in lines[0][8] and "." not in lines[0][8].split("平均")[0]     # 步數是整數
     assert ["平均" in row[8] for row in lines] == [row[5] == 1 for row in lines]
 
 
@@ -872,7 +982,7 @@ def test_window_keeps_its_size_and_is_centered(observed):
 
 
 def test_steps_with_the_same_time_can_be_walked_one_by_one(observed):
-    walked, total = observed["steps"]["walked"], observed["steps"]["turnCount"]
+    walked, total = observed["steps"]["walked"], observed["steps"]["stepCount"]
     assert walked == [*range(1, total + 1), *range(total - 1, -1, -1)]
     assert observed["steps"]["count"] == 5
 

@@ -2,7 +2,7 @@ import pytest
 
 from core.solve import Solve
 from core.stages import STAGE_NAMES, split_stages
-from tests.simulated_solves import SUNE, T_PERM, simulated_solves, solve_by
+from tests.simulated_solves import SUNE, T_PERM, crossing_solve, simulated_solves, solve_by
 
 # 底面是 D 的已知解法，各段分別完成一個階段
 CROSS = ["F2"]                                  # 補好一條邊，同時還原旁邊兩組
@@ -75,3 +75,39 @@ def test_skipping_the_whole_last_layer(bottom, mapping):
     faces = dict(zip("URFDLB", mapping))
     moves = ["D", "L'", "B", "R", "D'", "F"] + FOUR_PAIRS
     assert ends(solve_by([faces[m[0]] + m[1:] for m in moves])) == [6, 10, 14, 18, 22, 22, 22]
+
+
+def test_half_turn_across_a_boundary_belongs_to_the_earlier_stage():
+    solve = crossing_solve()
+    stages = split_stages(solve)
+    assert len(solve.steps) == 10
+    assert [stage.end_step - stage.start_step for stage in stages] == [1, 0, 0, 0, 3, 6, 0]
+    assert (stages[5].start_turn, stages[5].start_seconds, stages[5].start_step) == (4, 1.2, 4)
+    assert [stage.name for stage in stages if stage.is_skipped] == ["F2L 1", "F2L 2", "F2L 3", "PLL"]
+
+
+def test_stage_with_time_but_no_steps_is_not_skipped():
+    """U、D、U 很快轉完：D 完成前六段，最後的 U 屬於從十字就開始的 U2。"""
+    *_, oll, pll = split_stages(solve_by(["U", "D", "U"], [0, 0.05, 0.1]))
+    assert oll.is_skipped
+    assert not pll.is_skipped and pll.seconds == pytest.approx(0.05)
+    assert (pll.start_step, pll.end_step) == (2, 2)
+
+
+def test_steps_of_the_stages_add_up():
+    for solve in simulated_solves(60):
+        stages = split_stages(solve)
+        assert stages[0].start_step == 0 and stages[-1].end_step == len(solve.steps)
+        assert all(a.end_step == b.start_step for a, b in zip(stages, stages[1:]))
+
+
+def test_boundary_inside_a_half_turn_that_surrounds_the_opposite_face():
+    """F2L 最後的 R' 接著 M'：L 比跨越切點的 R2 早轉完，兩步都算前一階段，跳過去時 R2 才會是轉完的。"""
+    moves = ["D", "R", "U", "R'", "L", "R'", "F", "R", "L'", "U", "U", "R'", "L", "F", "R", "L'"]
+    times = [0, .4, .8, 1.2, 1.25, 1.3, 1.7, 2.1, 2.15, 2.6, 2.7, 3.1, 3.15, 3.5, 3.9, 3.95]
+    solve = solve_by(moves, times)
+    stages = split_stages(solve)
+    oll = stages[5]
+    assert (oll.start_turn, oll.start_seconds, oll.start_step) == (4, 1.2, 5)
+    assert solve.steps[oll.start_step - 1].seconds == 1.3
+    assert sum(stage.end_step - stage.start_step for stage in stages) == len(solve.steps)
