@@ -37,13 +37,16 @@ export class SolvePanel {
       element("solve-panel").dataset.phase = this.phase;      // 樣式表依此顯示步驟或計時
     }
     this.#showProgress(progress);
-    if (progress.lastSolveId !== this.solveId) {
-      this.solveId = progress.lastSolveId;
-      element("result").hidden = this.solveId === null;        // 上一次的紀錄可能被刪除了
-      if (this.solveId === null) return;
-      element("new-best").hidden = !(await this.onFinished(this.solveId));
-      this.#showResult(await this.replayApi.get_replay(this.solveId));
+
+    const { lastSolveId } = progress;
+    if (lastSolveId === this.solveId) return;
+    if (lastSolveId !== null) {                 // 是 null 時，代表上一次的紀錄被刪除了
+      const replay = await this.replayApi.get_replay(lastSolveId);    // 先取得，通知之後使用者就可能刪除它
+      element("new-best").hidden = !(await this.onFinished(lastSolveId));
+      this.#showResult(replay);
     }
+    element("result").hidden = lastSolveId === null;
+    this.solveId = lastSolveId;                 // 全部成功才記住，中途失敗時下一輪會再試
   }
 
   #showProgress({ phase, steps, done, next, isCorrection, elapsedSeconds, notice }) {

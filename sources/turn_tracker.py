@@ -6,14 +6,18 @@ from __future__ import annotations
 
 from sources.moyu_protocol import TurnPacket
 
-_MAX_CLOCK_DRIFT_SECONDS = 2.0      # 方塊閒置太久時，它回報的間隔會失準
+# 方塊用 16 位元記錄間隔，最多 65.535 秒。更久時不知道它會回報上限還是從 0 重新計，所以兩種都要認得
+_LONGEST_GAP_SECONDS = 65.0
+_LONGEST_STALL_SECONDS = 30.0       # 藍牙卡住這麼久早就斷線了；多出更多，就是方塊的間隔失準
 
 
 class TurnTracker:
     def __init__(self) -> None:
         self._turn_count: int | None = None       # None 表示不知道方塊轉到第幾步
-        self._last_turn_at: float | None = None   # 最後一步的時間，以電腦時鐘表示
-        self._delay = 0.0                         # 封包通常比轉動晚多久到達
+        self._last_turn_at: float | None = None   # 最後一步的時間，由第一包到達的時刻往下累加
+        self._last_arrived_at = 0.0               # 上一包到達電腦的時刻
+        self._last_count: int | None = None       # 最後一步是第幾步
+        self._is_continuous = True                # 下一步是不是緊接著最後一步
 
     @property
     def is_synchronized(self) -> bool:
@@ -22,6 +26,11 @@ class TurnTracker:
     def synchronize(self, turn_count: int) -> None:
         """已從方塊得知完整樣子與計數，從這裡開始往下算。"""
         self._turn_count = turn_count
+        self._is_continuous = turn_count == self._last_count
+
+    def forget(self) -> None:
+        """重新連線時呼叫：不確定方塊轉到第幾步，但保留最後一步的時間，重連前後的間隔才接得上。"""
+        self._turn_count = None
 
     def accept(self, packet: TurnPacket, arrived_at: float) -> list[tuple[str, float]]:
         """回傳新的（步法、時間），由舊到新。遺失太多時不猜測，改為未同步。"""
@@ -42,14 +51,19 @@ class TurnTracker:
             time = arrived_at - duration
         else:
             time = self._last_turn_at
-            drift = arrived_at - (time + duration + self._delay)
-            if abs(drift) > _MAX_CLOCK_DRIFT_SECONDS:
-                time += drift
+            missing = arrived_at - self._last_arrived_at - duration      # 電腦等的時間比方塊說的多出多少
+            if missing > _LONGEST_STALL_SECONDS or not self._is_gap_reliable(turns):
+                time += missing
 
         timed = []
         for notation, gap in turns:
             time += gap
             timed.append((notation, time))
         self._last_turn_at = time
-        self._delay = arrived_at - time
+        self._last_arrived_at = arrived_at
+        self._last_count, self._is_continuous = self._turn_count, True
         return timed
+
+    def _is_gap_reliable(self, turns: tuple[tuple[str, float], ...]) -> bool:
+        """中間漏掉幾步時，方塊回報的是和漏掉那一步的間隔，不能接在最後一步後面。"""
+        return self._is_continuous and max(gap for _, gap in turns) < _LONGEST_GAP_SECONDS

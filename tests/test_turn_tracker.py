@@ -61,3 +61,47 @@ def test_clock_realigns_after_a_long_idle(tracker):
     tracker.accept(packet(1, ("R", 0.0)), 10)
     assert tracker.accept(packet(2, ("U", 0.1)), 70)[0][1] == pytest.approx(70)
     assert tracker.accept(packet(3, ("F", 0.4)), 70.42)[0][1] == pytest.approx(70.4)
+
+
+@pytest.mark.parametrize("stall", [0, 1.5, 2.5, 10])
+def test_a_stalled_connection_does_not_change_the_gaps(tracker, stall):
+    """每 0.3 秒轉一步；第 10 步起卡住，恢復時一次送達。"""
+    times = []
+    for count in range(1, 41):
+        arrived_at = 100 + count * 0.3 + 0.05
+        if count >= 10:
+            arrived_at = max(arrived_at, 103 + stall)
+        times += [time for _, time in tracker.accept(packet(count, *[("R", 0.3)] * 5), arrived_at)]
+    gaps = [after - before for before, after in zip(times, times[1:])]
+    assert len(times) == 40 and gaps == pytest.approx([0.3] * 39)
+
+
+@pytest.mark.parametrize("reported", [65.535, 66.5 - 65.536])
+def test_gap_longer_than_the_field_uses_the_computer_clock(tracker, reported):
+    [(_, before)] = tracker.accept(packet(1, ("R", 0.1)), 10)
+    after = tracker.accept(packet(3, ("U", reported), ("F", 0.4)), 76.9)
+    assert [time - before for _, time in after] == pytest.approx([66.5, 66.9])
+
+
+def test_a_long_pause_within_the_field_uses_the_cube_clock(tracker):
+    [(_, before)] = tracker.accept(packet(1, ("R", 0.1)), 10)
+    [(_, after)] = tracker.accept(packet(2, ("U", 50.0)), 62)
+    assert after - before == pytest.approx(50)
+
+
+def test_reconnecting_without_lost_turns_keeps_the_cube_clock(tracker):
+    [(_, before)] = tracker.accept(packet(1, ("R", 0.1)), 10)
+    tracker.forget()
+    assert not tracker.is_synchronized
+    tracker.synchronize(1)
+    [(_, after)] = tracker.accept(packet(2, ("U", 6.0)), 17.2)       # 這一包晚到 1.2 秒
+    assert after - before == pytest.approx(6)
+
+
+def test_first_gap_after_lost_turns_uses_the_computer_clock(tracker):
+    """方塊說的 0.2 秒是和漏掉的那一步比，不是和我們收到的最後一步。"""
+    [(_, before)] = tracker.accept(packet(1, ("R", 0.1)), 10)
+    assert tracker.accept(packet(11, ("L", 0.1)), 25) == []
+    tracker.synchronize(11)
+    later = tracker.accept(packet(12, ("U", 0.2)), 29) + tracker.accept(packet(13, ("F", 0.4)), 30)
+    assert [time - before for _, time in later] == pytest.approx([19, 19.4])

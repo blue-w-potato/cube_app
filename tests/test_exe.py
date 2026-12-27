@@ -67,7 +67,7 @@ def _wait(condition, seconds=20):
 @pytest.fixture
 def app(tmp_path):
     """把執行檔搬到別的資料夾，並且不給它 Python 的路徑，模擬別人的電腦。"""
-    folder = shutil.copytree(APP_FOLDER, tmp_path / "別的 資料夾" / "CubeApp")
+    folder = shutil.copytree(APP_FOLDER, tmp_path / "C# 100% 資料夾" / "CubeApp")
     records = tmp_path / "data" / "CubeApp" / "solves.jsonl"
     for solve in simulated_solves(6):
         append_solve(records, solve)

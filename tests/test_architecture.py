@@ -7,7 +7,7 @@ import pytest
 ROOT = Path(__file__).parent.parent
 OUTER = {"sources", "storage", "ui"}
 CORE_ALLOWED = {"__future__", "collections", "core", "dataclasses", "datetime", "enum", "itertools",
-                "math", "random", "threading", "typing"}
+                "math", "random", "threading", "time", "typing"}
 
 
 def imported_packages(folder):

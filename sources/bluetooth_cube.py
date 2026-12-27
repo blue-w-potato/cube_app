@@ -31,6 +31,7 @@ class BluetoothCube:
         self._reply_seconds = reply_seconds
         self._give_up_seconds = give_up_seconds
         self._thread: threading.Thread | None = None
+        self._tracker = TurnTracker()              # 重連後繼續用同一個，解題途中斷線時間才不會錯
 
     # ── CubeSource：由其他執行緒呼叫 ──
 
@@ -94,6 +95,8 @@ class BluetoothCube:
             self._listener.on_connection(Connection.CONNECTING, "")
             return await self._communicate(device, candidate_macs(device, advertisement))
         except Exception as error:                 # 藍牙的錯誤種類很多；回報後重試，不讓執行緒中止
+            if asyncio.current_task().cancelling():    # 要求停止或時間到的當下又出錯，仍然要停
+                raise asyncio.CancelledError from error
             return f"藍牙發生問題：{error or type(error).__name__}"
 
     async def _communicate(self, device, macs: list[str]) -> str:
@@ -102,13 +105,15 @@ class BluetoothCube:
             if not await self._find_working_key(client, macs):
                 return "方塊沒有回應：請確認它沒有連著其他裝置"
             self._patience.reschedule(None)        # 連上之後不限時間
-            self._listener.on_connection(Connection.CONNECTED, "")
-            while not disconnected.is_set():
-                await _wait_for_any(disconnected, self._state_wanted)
-                if self._state_wanted.is_set() and not disconnected.is_set():
-                    self._state_wanted.clear()
-                    await self._send(client, STATUS)
-        self._patience.reschedule(self._loop.time() + self._give_up_seconds)
+            try:
+                self._listener.on_connection(Connection.CONNECTED, "")
+                while not disconnected.is_set():
+                    await _wait_for_any(disconnected, self._state_wanted)
+                    if self._state_wanted.is_set() and not disconnected.is_set():
+                        self._state_wanted.clear()
+                        await self._send(client, STATUS)
+            finally:                               # 斷線時送指令會丟出例外，也要重新開始計時
+                self._patience.reschedule(self._loop.time() + self._give_up_seconds)
         return "連線中斷，正在重新連線"
 
     async def _find_working_key(self, client, macs: list[str]) -> bool:
@@ -130,7 +135,7 @@ class BluetoothCube:
 
     def _use_mac(self, mac: str) -> None:
         self._cipher = MoyuCipher(mac)
-        self._tracker = TurnTracker()
+        self._tracker.forget()
         self._state_received.clear()
         self._state_wanted.clear()
 

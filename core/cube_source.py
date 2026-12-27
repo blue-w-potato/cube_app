@@ -26,7 +26,7 @@ class CubeListener(Protocol):
         """方塊目前的完整樣子。收到後，之前累積的轉動都不再重要。"""
 
     def on_turn(self, notation: str, seconds: float) -> None:
-        """seconds：轉動發生的時刻，與 time.perf_counter() 同一個時鐘。"""
+        """seconds：轉動發生的時刻。只保證兩步相減是正確的間隔，不對應任何時鐘。"""
 
     def on_battery(self, percent: int) -> None: ...
 

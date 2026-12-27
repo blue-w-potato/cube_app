@@ -15,8 +15,9 @@ class Player:
 
     def __init__(self, record=None):
         self.recorded = []
-        self.session = SolveSession(record or self.recorded.append, now=lambda: NOW)
+        self.session = SolveSession(record or self.recorded.append, now=lambda: NOW, clock=lambda: self.clock)
         self.cube, self.turned, self.time = Cube(), [], 100.0
+        self.clock = 0.0                             # 電腦的時鐘，和方塊的時間無關
 
     @property
     def progress(self):
@@ -250,3 +251,15 @@ def test_resynchronize_keeps_correct_progress(player):
     before = player.progress
     player.connect()
     assert before.phase is Phase.SOLVING and player.progress == before
+
+
+def test_timer_starts_from_the_computer_clock(player):
+    """方塊的時間只用來算間隔；和電腦的時鐘差多少，都不影響計時器的起點。"""
+    player.scramble()
+    player.clock = 5000.0
+    player.undo_all(keep=1)
+    assert player.progress.started_at == 5000.0
+    player.clock = 5999.0
+    player.undo_all()
+    [solve] = player.recorded
+    assert player.progress.started_at is None and solve.seconds == pytest.approx((len(solve.moves) - 1) * 0.5)

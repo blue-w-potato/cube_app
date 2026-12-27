@@ -38,6 +38,11 @@ export class AnalysisScreen {
     this.bar.close();
   }
 
+  /** 多了一筆紀錄。沒有開著時不必做事，打開時本來就會重算。 */
+  async noticeNewSolve() {
+    if (this.isActive && this.chosen) await this.#refresh();
+  }
+
   async #refresh() {
     const { chosen, range } = this;
     this.bar.show("kind", chosen.kind);

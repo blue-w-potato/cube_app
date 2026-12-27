@@ -1,6 +1,7 @@
 """一次又一次的解題流程：打亂 → 就緒 → 計時 → 完成。實作 CubeListener。"""
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,10 +40,12 @@ class Progress:
 
 
 class SolveSession:
-    def __init__(self, record: Callable[[Solve], None], now: Callable[[], datetime] = datetime.now):
-        """record：解完時交出成績；要存到哪裡由外面決定。"""
+    def __init__(self, record: Callable[[Solve], None], now: Callable[[], datetime] = datetime.now,
+                 clock: Callable[[], float] = time.perf_counter):
+        """record：解完時交出成績；要存到哪裡由外面決定。clock：畫面上的計時器用的時鐘。"""
         self._record = record
         self._now = now
+        self._clock = clock
         self._random = Random()
         self._lock = Lock()                       # 藍牙與畫面在不同執行緒
         self._cube: Cube | None = None
@@ -51,7 +54,8 @@ class SolveSession:
         self._notice = ""
         self._last_solve: Solve | None = None
         self._moves: list[TimedMove] = []
-        self._started_at: float | None = None
+        self._started_at: float | None = None     # 只給畫面計時；成績由每一步的時間算出
+        self._first_turn_at = 0.0
 
     @property
     def progress(self) -> Progress:
@@ -103,7 +107,7 @@ class SolveSession:
                 return
             if self._phase is Phase.READY:
                 self._phase = Phase.SOLVING
-                self._started_at = seconds
+                self._started_at, self._first_turn_at = self._clock(), seconds
             self._add_move(notation, seconds)
             if self._cube.is_solved():
                 self._finish()
@@ -125,9 +129,9 @@ class SolveSession:
         self._moves = []
 
     def _add_move(self, notation: str, seconds: float) -> None:
-        # 重新對齊時鐘時，時間可能略為倒退；紀錄裡的時間必須由小到大
+        # 改用電腦時鐘算間隔時，時間可能略為倒退；紀錄裡的時間必須由小到大
         earliest = self._moves[-1].seconds if self._moves else 0.0
-        self._moves.append(TimedMove(notation, max(seconds - self._started_at, earliest)))
+        self._moves.append(TimedMove(notation, max(seconds - self._first_turn_at, earliest)))
 
     def _finish(self) -> None:
         solve = Solve(self._ready_at, self._scrambled, tuple(self._moves))

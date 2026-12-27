@@ -64,3 +64,14 @@ def test_stages_of_whole_solves_add_up():
         assert sum(s.seconds for s in stages) == pytest.approx(solve.seconds)
         assert sum(s.paused_seconds for s in stages) == pytest.approx(sum(p.seconds for p in solve.pauses))
         assert all(s.turning_seconds >= -1e-9 for s in stages)
+
+
+FOUR_PAIRS = ["U", "R", "U", "R'", "U'", "L'", "U'", "L", "U", "L", "U", "L'", "U", "R'", "U'", "R"]
+
+
+@pytest.mark.parametrize("bottom, mapping", [("D", "URFDLB"), *ORIENTATIONS.items()])
+def test_skipping_the_whole_last_layer(bottom, mapping):
+    """最後一步同時完成 F2L 和整顆時，旁邊的面會早一步看起來像做好了 F2L。"""
+    faces = dict(zip("URFDLB", mapping))
+    moves = ["D", "L'", "B", "R", "D'", "F"] + FOUR_PAIRS
+    assert ends(solve_by([faces[m[0]] + m[1:] for m in moves])) == [6, 10, 14, 18, 22, 22, 22]

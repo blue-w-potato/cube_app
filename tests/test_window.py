@@ -20,6 +20,7 @@ from core.solve import Solve
 from core.stages import split_stages
 from core.statistics import summarize
 from tests.simulated_solves import simulated_solves
+from tests.test_app import play_one_solve
 from tests.test_analysis import KINDS, TOPIC_ROWS, TOPICS
 from tests.test_live_cube import FakeSource
 from tests.test_scramble import quarter_turns
@@ -57,12 +58,13 @@ def observed():
     unfinished = Solve(None, solves[0].scramble, solves[0].moves[:-1])
     # 一開始就選和電腦相反的主題，才分得出是照選擇還是照電腦
     opposite = "light" if _device_is_dark() else "dark"
-    window = create_window(_build_api([*solves, unfinished], source, opposite))
+    api = _build_api([*solves, unfinished], source, opposite)
+    window = create_window(api)
     result = {"solves": solves, "before_loading": _watch_first_page(window)}
 
     def collect():
         try:
-            result.update(_collect(window, solves, source))
+            result.update(_collect(window, solves, source, api))
         except Exception as error:
             result["error"] = error
         finally:
@@ -83,10 +85,10 @@ def _wait(window, expression, timeout=8):
     raise TimeoutError(f"{expression}；頁面狀態：{window.evaluate_js('document.readyState')}")
 
 
-def _collect(window, solves, source):
+def _collect(window, solves, source, api):
     js = window.evaluate_js
     _wait(window, "Boolean(window.app && window.app.replay.player.turnCount)")
-    data = {"rows": js(_ROWS), "statistics": js(_STATISTICS),
+    data = {"bounds": window_bounds(window), "rows": js(_ROWS), "statistics": js(_STATISTICS),
             "problems": js("document.querySelector('#problems').textContent")}
 
     # 分批在網頁裡跑完再一次取回，省下逐筆跨語言等待的時間
@@ -120,6 +122,7 @@ def _collect(window, solves, source):
     data["next"] = turns()
     click("#previous")
     data["previous"] = turns()
+    data["steps"] = _collect_steps(js)
 
     data["speeds"] = {}
     for speed in ("0.5", "4"):
@@ -141,10 +144,114 @@ def _collect(window, solves, source):
     data["analysis"] = _collect_analysis(js, window)
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source)
+    data["scroll"] = _collect_scroll(js, window, source, api)
     data["delete"] = _collect_delete(js, window)
+    data["background"] = _collect_background(js, window, source, api)
     data["appearance"] = _collect_appearance(js, window)
     data["requests"] = js("performance.getEntriesByType('resource').map(e => e.name)")
     return data
+
+
+def window_bounds(window):
+    """視窗與螢幕可用範圍的（左, 上, 寬, 高），以及縮放比例。"""
+    from System import Action
+    from System.Windows.Forms import Screen
+    found = []
+
+    def read():
+        form = window.native
+        for box in (form.Bounds, Screen.FromControl(form).WorkingArea):
+            found.append((box.X, box.Y, box.Width, box.Height))
+        found.append(form._scale)
+    window.native.Invoke(Action(read))
+    return found
+
+
+def _collect_steps(js):
+    """讓第 5、6、7 步的時間相同，用按鈕走到底再走回來。"""
+    return js("""(() => { const { player } = app.replay, original = player.turnTimes, walked = [];
+        player.load(original.map((time, index) => (index === 5 || index === 6 ? original[4] : time)));
+        for (const name of ['next', 'previous']) {
+          for (let count = 0; count < player.turnCount; count += 1) {
+            document.querySelector(`#${name}`).click(); walked.push(player.turnsDone);
+          }
+        }
+        player.seekToTurn(5); player.play(); player.pause();
+        const { count, turnCount } = { count: player.turnsDone, turnCount: player.turnCount };
+        player.load(original);
+        return { walked, count, turnCount }; })()""")
+
+
+def _collect_scroll(js, window, source, api):
+    """清單捲到中間時多了一筆，看得到的第一筆與它的位置都不該改變。"""
+    visible = """(() => { const list = document.querySelector('#solve-list'), top = list.getBoundingClientRect().top;
+        const row = [...list.children].find(item => item.getBoundingClientRect().bottom > top);
+        return [row.dataset.id, Math.round(row.getBoundingClientRect().top - top)]; })()"""
+    js("document.querySelector('#solve-list').scrollTop = 1500; null")
+    time.sleep(0.1)
+    scrolled, before = js("document.querySelector('#solve-list').scrollTop"), js(visible)
+    rows = js(_ROWS)
+    play_one_solve(api, source)
+    _wait(window, f"{_ROWS} === {rows + 1}")
+    time.sleep(0.1)
+    return scrolled, before, js(visible)
+
+
+def _collect_background(js, window, source, api):
+    """停在別的分頁時解題：原本沒有紀錄、正在看重播、正在看分析。"""
+    rows = "document.querySelectorAll('#solve-list button').length"
+    shown = """[document.querySelector('#solve-count').textContent, app.replay.selectedId, app.replay.player.turnsDone,
+        document.querySelector('#solve-list [aria-pressed=true]').dataset.id, document.querySelector('#solve-list').scrollTop,
+        document.activeElement.dataset.id ?? '']"""
+    js("document.querySelector('[data-open=replay]').click()")
+    _wait(window, "app.replay.isActive")
+    play_one_solve(api, source)
+    _wait(window, f"{rows} === 1 && app.replay.player.turnCount && !document.body.hasAttribute('data-empty')", timeout=1.5)
+    first = api.solve.get_progress()["lastSolveId"]
+    _wait(window, f"app.replay.selectedId === {first} && Boolean(app.replay.replay)")
+    result = {"first": (first, js("app.replay.selectedId"))}
+
+    js("app.replay.player.seekToTurn(7); document.querySelector('#solve-list button').focus(); null")
+    before = js(shown)
+    play_one_solve(api, source)
+    _wait(window, f"{rows} === 2 && document.querySelector('#mean').textContent !== '—'", timeout=1.5)
+    result["watching"] = (before, js(shown))
+
+    js("app.replay.player.seekToTurn(3); app.replay.player.play(); null")
+    play_one_solve(api, source)
+    _wait(window, f"{rows} === 3", timeout=1.5)
+    result["still_playing"] = js("[app.replay.player.isPlaying, app.replay.selectedId]")
+
+    js("document.querySelector('[data-open=analysis]').click(); null")
+    _wait(window, "app.analysis.isActive && document.querySelector('#chart-summary').textContent.includes('筆數 3')")
+    choice = "[app.analysis.chosen.kind.key, app.analysis.chosen.topic.key, app.analysis.range]"
+    before, mean = js(choice), js("document.querySelector('#mean').textContent")
+    play_one_solve(api, source)
+    _wait(window, "document.querySelector('#chart-summary').textContent.includes('筆數 4')", timeout=1.5)
+    _wait(window, f"Math.abs(Number(document.querySelector('#mean').textContent)"
+                  f" - {api.records.get_statistics()['mean']}) < 0.006")
+    result["analysis"] = (before, js(choice))
+    result["statistics"] = (js(_STATISTICS)[1], api.records.get_statistics()["mean"], mean)
+
+    js("document.querySelector('[data-open=replay]').click(); null")
+    _wait(window, f"{rows} === 4 && app.replay.selectedId === {api.solve.get_progress()['lastSolveId']}")
+
+    # 處理新紀錄途中失敗一次，下一輪要補上
+    js("""{ const api = app.solvePanel.replayApi, original = api.get_replay; window.lost = false;
+        api.get_replay = () => { api.get_replay = original; window.lost = true; throw new Error('測試用'); }; } null""")
+    play_one_solve(api, source)
+    _wait(window, f"window.lost && {rows} === 5 && app.solvePanel.solveId === {api.solve.get_progress()['lastSolveId']}")
+
+    # 詢問失敗一次之後，即時畫面仍要繼續更新
+    js("""{ const api = app.solvePanel.solveApi, original = api.get_progress; window.failed = false;
+        api.get_progress = () => { api.get_progress = original; window.failed = true; throw new Error('測試用'); }; } null""")
+    _wait(window, "window.failed")
+    js("document.querySelector('[data-open=live]').click(); null")
+    turns = len(api.live._cube.state.turns)
+    source.listener.on_turn("R", 1)
+    _wait(window, f"app.live.turns.length === {turns + 1}")
+    result["recovered"] = True
+    return result
 
 
 def _collect_stages(js, window, solves):
@@ -645,7 +752,7 @@ def test_deleting_asks_first_and_updates_everything(observed):
     assert best in question
     wanted, asked = shown["while_loading"]
     assert wanted in asked
-    assert shown["after_cancel"] == 62 and shown["closed"] and shown["best_is_selected"]
+    assert shown["after_cancel"] == 63 and shown["closed"] and shown["best_is_selected"]
 
 
 def test_empty_screen_guides_the_user(observed):
@@ -755,3 +862,39 @@ def test_trend_line_and_band_are_drawn_where_they_belong(observed):
     assert drawn["band"] == pytest.approx([start + spread, end + spread, end - spread, start - spread], abs=0.01)
     assert drawn["inside"] and drawn["dashed"] == (not expected.is_clear)
     assert drawn["texts"][1] == f"通常差 ±{spread:.2f} 秒"
+
+
+def test_window_keeps_its_size_and_is_centered(observed):
+    (left, top, width, height), (area_left, area_top, area_width, area_height), scale = observed["bounds"]
+    assert width == min(int(1100 * scale), area_width) and height == min(int(760 * scale), area_height)
+    assert abs((left - area_left) - (area_left + area_width - left - width)) <= 1
+    assert abs((top - area_top) - (area_top + area_height - top - height)) <= 1
+
+
+def test_steps_with_the_same_time_can_be_walked_one_by_one(observed):
+    walked, total = observed["steps"]["walked"], observed["steps"]["turnCount"]
+    assert walked == [*range(1, total + 1), *range(total - 1, -1, -1)]
+    assert observed["steps"]["count"] == 5
+
+
+def test_solving_while_another_tab_is_open(observed):
+    shown = observed["background"]
+    first, selected = shown["first"]
+    assert first == selected                                       # 原本沒有紀錄：直接打開
+    before, after = shown["watching"]
+    assert before[0] == "1 筆" and after[0] == "2 筆"
+    assert after[1:] == before[1:] == [first, 7, str(first), 0, str(first)]
+    assert shown["still_playing"] == [True, first]
+    before, after = shown["analysis"]
+    assert before == after
+    on_screen, mean, _ = shown["statistics"]
+    assert float(on_screen) == pytest.approx(mean, abs=0.006)       # 剛好在中間時，兩種語言進位不同
+
+
+def test_list_does_not_jump_when_a_solve_is_added(observed):
+    scrolled, before, after = observed["scroll"]
+    assert scrolled > 0 and before == after
+
+
+def test_one_failed_update_does_not_stop_the_live_screen(observed):
+    assert observed["background"]["recovered"]

@@ -109,3 +109,31 @@ def test_interrupted_delete_leaves_the_file_untouched(three, monkeypatch):
     with pytest.raises(OSError):
         delete_solve(path, solves[1])
     assert path.read_bytes() == before
+
+
+def test_solves_after_an_interrupted_save_are_kept(tmp_path):
+    path, solves = tmp_path / "solves.jsonl", simulated_solves(3)
+    append_solve(path, solves[0])
+    with path.open("ab") as file:
+        file.write(b'{"version": 1, "wall_ti')
+    append_solve(path, solves[1])
+    append_solve(path, solves[2])
+    loaded, problems = load_solves(path)
+    assert loaded == solves and len(problems) == 1 and "第 2 行" in problems[0]
+
+
+def test_an_undecodable_line_only_affects_itself(tmp_path):
+    path, solves = tmp_path / "solves.jsonl", simulated_solves(3)
+    append_solve(path, solves[0])
+    broken = b'{"ver\xffsion": 1}\r\n'
+    with path.open("ab") as file:
+        file.write(broken)
+    append_solve(path, solves[1])
+    append_solve(path, solves[2])
+    loaded, problems = load_solves(path)
+    assert loaded == solves and len(problems) == 1 and "第 2 行" in problems[0]
+
+    lines = path.read_bytes().splitlines(keepends=True)
+    delete_solve(path, solves[1])
+    assert path.read_bytes() == lines[0] + broken + lines[3]          # 壞行連換行的寫法都不改
+    assert load_solves(path.with_name("deleted.jsonl")) == ([solves[1]], [])

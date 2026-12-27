@@ -25,9 +25,13 @@ export class ReplayScreen {
     this.#connectControls();
   }
 
-  /** 有新的紀錄；下次打開這個畫面時再重新讀取清單。 */
-  markOutdated() {
+  /** 多了一筆紀錄。沒有開著就等下次打開；開著時只加進清單，不打斷正在看的重播。 */
+  async noticeNewSolve() {
     this.isListOutdated = true;
+    if (!this.isActive) return;
+    const wasEmpty = this.solves.length === 0;
+    await this.#loadHistory();
+    if (wasEmpty && this.solves.length) await this.selectSolve(this.solves[0].id);
   }
 
   async #loadHistory() {
@@ -35,12 +39,23 @@ export class ReplayScreen {
     const history = await this.api.get_history();
     element("problems").textContent = history.problems.join("\n");
     element("solve-count").textContent = `${history.solves.length} 筆`;
-    element("solve-list").replaceChildren(...history.solves.map((solve) => this.#createSolveButton(solve)));
     this.solves = history.solves;
+    this.#updateList();
     const isEmpty = this.solves.length === 0;
     element("controls").disabled = isEmpty;
     document.body.toggleAttribute("data-empty", isEmpty);     // 樣式表依此改成顯示說明
     if (isEmpty) this.replay = null;
+  }
+
+  /** 只增減不同的部分，捲動位置與鍵盤焦點才不會跑掉。 */
+  #updateList() {
+    const list = element("solve-list");
+    const wanted = new Set(this.solves.map((solve) => String(solve.id)));
+    for (const button of [...list.children]) if (!wanted.has(button.dataset.id)) button.remove();
+    this.solves.forEach((solve, index) => {
+      const current = list.children[index];
+      if (current?.dataset.id !== String(solve.id)) list.insertBefore(this.#createSolveButton(solve), current ?? null);
+    });
   }
 
   async selectSolve(id) {
@@ -119,6 +134,7 @@ export class ReplayScreen {
   #createSolveButton(solve) {
     const button = document.createElement("button");
     button.dataset.id = solve.id;
+    button.setAttribute("aria-pressed", String(solve.id === this.selectedId));
     const headline = document.createElement("span");
     headline.className = "headline";
     const result = document.createElement("strong");

@@ -16,8 +16,8 @@ _write_lock = Lock()      # 存檔在藍牙執行緒、刪除在畫面執行緒�
 def load_solves(path: Path) -> tuple[list[Solve], list[str]]:
     """回傳（讀到的紀錄, 問題說明）。一行壞掉不該讓其他紀錄也看不到，所以跳過並回報。"""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError) as error:
+        lines = path.read_bytes().splitlines()          # 逐行解碼，壞掉的位元組才只影響那一行
+    except OSError as error:
         return [], [f"無法讀取 {path.name}：{error}"]
 
     solves, problems = [], []
@@ -43,39 +43,44 @@ def append_solve(path: Path, solve: Solve) -> None:
         "scramble": solve.scramble,
     }
     with _write_lock:
-        _append_line(path, json.dumps(record, ensure_ascii=False))
+        _append_line(path, json.dumps(record, ensure_ascii=False).encode("utf-8"))
 
 
 def delete_solve(path: Path, solve: Solve) -> None:
     """刪除一筆，並把它留在同資料夾的 deleted.jsonl。檔案裡沒有這筆時什麼都不做。"""
     with _write_lock:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        lines = path.read_bytes().splitlines(keepends=True) if path.exists() else []
         index = next((index for index, line in enumerate(lines) if _is_same(line, solve)), None)
         if index is None:
             return
         deleted = lines.pop(index)
         # 先寫好新的內容再一次取代，中途失敗時原本的檔案還是完整的
         replacement = path.with_suffix(".tmp")
-        replacement.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
-        _append_line(path.with_name("deleted.jsonl"), deleted)
+        replacement.write_bytes(b"".join(lines))
+        _append_line(path.with_name("deleted.jsonl"), deleted.rstrip(b"\r\n"))
         os.replace(replacement, path)
 
 
-def _append_line(path: Path, line: str) -> None:
+def _append_line(path: Path, line: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as file:
-        file.write(line + "\n")
+    with path.open("a+b") as file:
+        # 上次可能只寫到一半；先換行，這一筆才不會和它黏在一起
+        if file.tell() > 0:
+            file.seek(-1, os.SEEK_END)
+            if file.read(1) != b"\n":
+                line = b"\n" + line
+        file.write(line + b"\n")                        # 附加模式一定寫在最後
 
 
-def _is_same(line: str, solve: Solve) -> bool:
+def _is_same(line: bytes, solve: Solve) -> bool:
     try:
         return _parse_solve(line) == solve
     except (ValueError, TypeError, KeyError):
         return False                                   # 讀不懂的行原樣保留
 
 
-def _parse_solve(line: str) -> Solve:
-    record = json.loads(line)
+def _parse_solve(line: bytes) -> Solve:
+    record = json.loads(line.decode("utf-8"))
     solved_at = record["wall_time"]
     solve = Solve(
         solved_at=None if solved_at is None else datetime.fromisoformat(solved_at),

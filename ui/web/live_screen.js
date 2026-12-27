@@ -1,8 +1,10 @@
 // 即時畫面：定時詢問 Python 有沒有新消息，讓 3D 方塊跟著實體轉，並更新解題面板。
+// 離開畫面後放慢，只留意有沒有新的紀錄。
 
 import { TurnFollower } from "./turn_follower.js";
 
 const POLL_MILLISECONDS = 30;
+const HIDDEN_POLL_MILLISECONDS = 200;
 const CONNECTION_TEXT = {
   idle: "未連線",
   searching: "正在尋找方塊",
@@ -20,8 +22,8 @@ export class LiveScreen {
     this.api = api;
     this.solvePanel = solvePanel;
     this.isActive = false;
-    this.isPolling = false;
-    this.hasStarted = false;     // 只有第一次打開時自動連線
+    this.wakeUp = () => {};
+    this.hasStarted = false;     // 第一次打開時自動連線，並開始詢問；之後不再停止
     this.connection = "idle";
     this.version = 0;            // 0 表示還沒收過方塊的樣子
     this.stickers = null;
@@ -38,9 +40,13 @@ export class LiveScreen {
     this.isActive = true;
     this.#setFollowing(false);           // 確認連線之前，畫面上的方塊不代表實體
     if (this.stickers) this.#showLatest();
-    if (!this.hasStarted) this.api.connect();
+    if (this.hasStarted) {
+      this.wakeUp();                     // 不必等完放慢時的間隔
+      return;
+    }
     this.hasStarted = true;
-    if (!this.isPolling) this.#poll();
+    this.api.connect();
+    this.#poll();
   }
 
   deactivate() {
@@ -56,14 +62,25 @@ export class LiveScreen {
   }
 
   async #poll() {
-    this.isPolling = true;
-    while (this.isActive) {
+    while (true) {
+      try {
+        await this.#update();
+      } catch (error) {
+        console.error(error);              // 一次失敗不該讓畫面永遠停住，下一輪再試
+      }
+      await new Promise((resolve) => {
+        this.wakeUp = resolve;
+        setTimeout(resolve, this.isActive ? POLL_MILLISECONDS : HIDDEN_POLL_MILLISECONDS);
+      });
+    }
+  }
+
+  async #update() {
+    if (this.isActive) {
       const update = await this.api.get_update(this.version, this.turns.length);
       if (this.isActive) this.#apply(update);
-      await this.solvePanel.refresh();
-      await new Promise((resolve) => setTimeout(resolve, POLL_MILLISECONDS));
     }
-    this.isPolling = false;
+    await this.solvePanel.refresh();
   }
 
   #apply({ connection, message, battery, version, start, turns }) {

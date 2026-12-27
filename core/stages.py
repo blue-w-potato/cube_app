@@ -41,8 +41,10 @@ def split_stages(solve: Solve) -> tuple[Stage, ...]:
         return ()
 
     progress_by_face = _progress_by_face(states)
-    # 最早完成 F2L 的那一面就是底面，因此十字用哪個顏色都可以
-    progress = min(progress_by_face.values(), key=lambda progress: _first_reach(progress, _F2L))
+    # 從十字到 F2L 一路領先的那一面就是底面，因此十字用哪個顏色都可以。
+    # 不能只比 F2L：最後一層整個跳過時，旁邊的面會早一步看起來像完成了
+    progress = min(progress_by_face.values(), key=lambda progress: sum(
+        _first_reach(progress, number) for number in range(_CROSS, _F2L + 1)))
 
     # 取「第一次達成」：最後一層的公式會暫時拆開 F2L，不能因此把切點往後延
     ends = [_first_reach(progress, number) for number in range(_CROSS, _OLL + 1)]

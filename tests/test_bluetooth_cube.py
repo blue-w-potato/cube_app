@@ -47,7 +47,7 @@ class FakeBluetooth:
 class FakeClient:
     def __init__(self, bluetooth, on_disconnect):
         self.bluetooth, self.on_disconnect, self.requests = bluetooth, on_disconnect, []
-        self.is_open = False
+        self.is_open, self.fails_to_close = False, False
 
     async def __aenter__(self):
         self.is_open, self.loop = True, asyncio.get_running_loop()
@@ -55,6 +55,8 @@ class FakeClient:
 
     async def __aexit__(self, *_):
         self.is_open = False
+        if self.fails_to_close:
+            raise BleakError("關閉失敗")
 
     async def start_notify(self, _uuid, callback):
         self.callback = callback
@@ -81,6 +83,7 @@ class FakeClient:
 class Recorder:
     def __init__(self):
         self.connections, self.messages, self.states, self.turns, self.batteries = [], [], [], [], []
+        self.times = []
 
     def on_connection(self, connection, message):
         self.connections.append(connection)
@@ -91,6 +94,7 @@ class Recorder:
 
     def on_turn(self, notation, seconds):
         self.turns.append(notation)
+        self.times.append(seconds)
 
     def on_battery(self, percent):
         self.batteries.append(percent)
@@ -256,3 +260,50 @@ def test_waits_again_after_losing_the_connection(bluetooth, impatient_cube):
 
 def test_default_patience_is_30_seconds():
     assert BluetoothCube()._give_up_seconds == 30
+
+
+def test_gives_up_even_when_a_command_fails_while_disconnecting(bluetooth, impatient_cube):
+    recorder = connect(impatient_cube)
+
+    async def fail(*_, **__):
+        raise BleakError("已斷線")
+    bluetooth.misses, bluetooth.clients[0].write_gatt_char = 10_000, fail
+    failed = time.monotonic()
+    impatient_cube.request_state()
+    wait_for(lambda: Connection.IDLE in recorder.connections)
+    assert time.monotonic() - failed > 0.25 and "已停止" in recorder.messages[-1]
+
+
+def test_stops_even_when_closing_the_connection_fails(bluetooth, cube):
+    recorder = connect(cube)
+    bluetooth.clients[0].fails_to_close = True
+    cube.stop()
+    assert recorder.connections[-1] is Connection.IDLE and len(bluetooth.clients) == 1
+
+
+def test_gives_up_even_when_closing_fails_at_that_moment(bluetooth, monkeypatch):
+    """方塊一直不回應，時間到的那一刻關閉連線又出錯。"""
+    bluetooth.answers_state = False
+    connect_normally = bluetooth.connect
+
+    def connect_badly(*arguments, **options):
+        client = connect_normally(*arguments, **options)
+        client.fails_to_close = True
+        return client
+    monkeypatch.setattr(bluetooth_cube, "BleakClient", connect_badly)
+    cube, recorder = BluetoothCube(retry_seconds=0.02, reply_seconds=5, give_up_seconds=0.2), Recorder()
+    cube.start(recorder)
+    wait_for(lambda: Connection.IDLE in recorder.connections)
+    assert "已停止" in recorder.messages[-1]
+
+
+def test_gap_across_a_reconnection_is_correct(bluetooth, cube):
+    recorder = connect(cube)
+    bluetooth.turn_count = 1
+    bluetooth.clients[0].send(turn_packet(1, ["R"], [100]))
+    wait_for(lambda: recorder.turns == ["R"])
+    bluetooth.clients[0].drop()
+    wait_for(lambda: recorder.connections.count(Connection.CONNECTED) == 2)
+    bluetooth.clients[1].send(turn_packet(2, ["F"], [6000]))
+    wait_for(lambda: recorder.turns == ["R", "F"])
+    assert recorder.times[1] - recorder.times[0] == pytest.approx(6)

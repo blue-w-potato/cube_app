@@ -15,10 +15,10 @@ async function start() {
   const statistics = new StatisticsPanel(api.records, (id) => open("replay", id));
   const replay = new ReplayScreen(
     view, { replayApi: api.replay, recordsApi: api.records }, () => statistics.refresh());
+  const analysis = new AnalysisScreen(api.analysis);
   const solvePanel = new SolvePanel({ solveApi: api.solve, replayApi: api.replay }, {
     onFinished: async (id) => {
-      replay.markOutdated();
-      await statistics.refresh();
+      await Promise.all([statistics.refresh(), replay.noticeNewSolve(), analysis.noticeNewSolve()]);
       return statistics.bestId === id && statistics.count > 1;
     },
     onOpenReplay: async (id, turnCount) => {
@@ -29,7 +29,7 @@ async function start() {
   const screens = {
     replay,
     live: new LiveScreen(view, api.live, solvePanel),
-    analysis: new AnalysisScreen(api.analysis),
+    analysis,
   };
   const tabs = [...document.querySelectorAll("[data-open]")];
 
