@@ -13,6 +13,7 @@ from packaging.requirements import Requirement
 ROOT = Path(__file__).parent.parent
 APP_FOLDER = ROOT / "dist" / "CubeApp"
 ZIP_FILE = ROOT / "dist" / "CubeApp-windows.zip"
+ICON = ROOT / "tools" / "icon.ico"
 
 
 def runtime_packages() -> list[str]:
@@ -38,9 +39,11 @@ def build() -> None:
 
 
 def _run_pyinstaller() -> None:
+    # PyInstaller 只比較圖示的路徑；圖換了但檔名沒變時會沿用舊的執行檔，所以先刪掉讓它重做
+    (ROOT / "build" / APP_FOLDER.name / f"{APP_FOLDER.name}.exe").unlink(missing_ok=True)
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN",
-        "--name", APP_FOLDER.name, "--windowed", "--exclude-module", "setuptools",
+        "--name", APP_FOLDER.name, "--icon", ICON, "--windowed", "--exclude-module", "setuptools",
         "--distpath", APP_FOLDER.parent, "--workpath", ROOT / "build", "--specpath", ROOT / "build",
         "--add-data", f"{ROOT / 'ui' / 'web'};ui/web",
         ROOT / "main.py",

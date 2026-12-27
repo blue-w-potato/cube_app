@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import time
 import urllib.request
@@ -16,7 +17,7 @@ import pytest
 
 from storage.solve_file import append_solve, load_solves
 from tests.simulated_solves import simulated_solves
-from tools.build_exe import APP_FOLDER, ZIP_FILE
+from tools.build_exe import APP_FOLDER, ICON, ZIP_FILE
 
 pytestmark = pytest.mark.skipif(not APP_FOLDER.exists(), reason="還沒打包執行檔")
 
@@ -124,3 +125,19 @@ def test_package_contents():
     assert {"CubeApp/CubeApp.exe", "CubeApp/使用說明.txt", "CubeApp/licenses/LICENSE"} <= names
     for package in ("bleak", "pywebview", "pythonnet", "three.js", "Python", "WebView2"):
         assert any(name.startswith(f"CubeApp/licenses/{package}/") for name in names), package
+
+
+def test_exe_uses_our_icon():
+    """每一種大小的圖和它們的目錄，都要原封不動放在執行檔裡；視窗的圖示也取自執行檔。"""
+    icon, exe = ICON.read_bytes(), (APP_FOLDER / "CubeApp.exe").read_bytes()
+    count = struct.unpack_from("<H", icon, 4)[0]
+    sizes, directory = [], icon[:6]
+    for index in range(count):
+        entry = icon[6 + 16 * index:22 + 16 * index]
+        width, length, start = struct.unpack("<B7xII", entry)
+        image = icon[start:start + length]
+        assert image and len(image) == length and image in exe, width
+        sizes.append(width or 256)                                   # 只有一個位元組，256 記成 0
+        directory += entry[:12] + struct.pack("<H", index + 1)       # 執行檔的目錄記編號，不記位置
+    assert sizes == [16, 20, 24, 32, 40, 48, 60, 64, 80, 96, 128, 256]
+    assert directory in exe                                          # Windows 靠目錄找圖
