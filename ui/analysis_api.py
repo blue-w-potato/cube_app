@@ -8,12 +8,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 
-from core.analysis import Point, distribution, four_stages, paused_seconds, points_of, summarize_points
+from core.analysis import Point, distribution, four_stages, paused_seconds, points_of, summarize_points, trend_of
 from core.history import SolveHistory
 from core.solve import Solve
 from core.statistics import rolling_averages
 
 Values = list[float | None]
+
+_TREND_NEEDS = 12        # 點太少時，回歸線不可信
 
 _four_stages = cache(four_stages)      # 拆解比較花時間，而紀錄不會改變，算一次就好
 
@@ -27,7 +29,8 @@ class _Topic:
     needed: int = 1                                   # 至少要幾次才算得出來
     decimals: int = 2
     highest_is_best: bool = False
-    is_average: bool = False                          # 本身就是平均，再平均一次容易誤解
+    is_average: bool = False                          # 本身就是平均，再平均或算回歸線容易誤解
+    changes: tuple[str, str] = ("快", "慢")           # 數值變小、變大時怎麼說
 
 
 def _each(measure: Callable[[Solve], float | None]) -> Callable[[Sequence[Solve]], Values]:
@@ -47,14 +50,16 @@ def _stage(name: str) -> _Topic:
 _KIND_ROWS = ({"trend": "成績趨勢", "distribution": "成績分布"},)
 _TOPIC_ROWS = (
     {
-        "turns": _Topic("步數", _each(lambda solve: len(solve.moves)), bar_width=5, unit="步", decimals=0),
+        "turns": _Topic("步數", _each(lambda solve: len(solve.moves)), bar_width=5, unit="步", decimals=0,
+                        changes=("少", "多")),
         "single": _Topic("單次成績", _each(lambda solve: solve.seconds), bar_width=1),
         "ao5": _average(5),
         "ao12": _average(12),
         "ao50": _average(50),
     },
     {
-        "tps": _Topic("TPS", _each(lambda solve: solve.tps), bar_width=0.5, unit="步／秒", highest_is_best=True),
+        "tps": _Topic("TPS", _each(lambda solve: solve.tps), bar_width=0.5, unit="步／秒", highest_is_best=True,
+                      changes=("低", "高")),
         "paused": _Topic("停頓時間", _each(paused_seconds), bar_width=0.5),
         "cross": _stage("十字"),
         "f2l": _stage("F2L"),
@@ -96,6 +101,7 @@ class AnalysisApi:
             "bars": [asdict(bar) for bar in bars],
             "barWidth": topic.bar_width,
             "summary": _summary(topic, points) if points else None,
+            "trend": _trend(topic, points) if is_trend and points and not topic.is_average else None,
             "message": "" if points else _explain(topic, len(solves)),
             "progress": {"have": len(solves), "needed": topic.needed} if is_short else None,
         }
@@ -108,6 +114,26 @@ def _as_rows(rows: Sequence[dict[str, str]]) -> list[list[dict]]:
 def _summary(topic: _Topic, points: Sequence[Point]) -> dict:
     summary = asdict(summarize_points(points, topic.highest_is_best))
     return summary | {"average": None} if topic.is_average else summary
+
+
+def _trend(topic: _Topic, points: Sequence[Point]) -> dict:
+    """回歸線，以及由它得到的兩個數字。點太少時沒有線，只說明還差幾次。"""
+    if len(points) < _TREND_NEEDS:
+        missing = _TREND_NEEDS - len(points)
+        reason = {"text": "—", "note": f"至少要 {_TREND_NEEDS} 次，目前 {len(points)} 次，還差 {missing} 次"}
+        return {"line": None, "improvement": reason, "stability": reason}
+    trend = trend_of(points)
+    change = round(trend.slope * 10, 2)
+    is_clear = trend.is_clear and change != 0
+    smaller, larger = topic.changes
+    return {
+        "line": {"start": asdict(trend.start), "end": asdict(trend.end), "spread": trend.spread, "isClear": is_clear},
+        "improvement": {
+            "text": f"每 10 次{smaller if change < 0 else larger} {abs(change):.2f} {topic.unit}",
+            "note": "看線的斜度",
+        } if is_clear else {"text": "看不出明顯變化", "note": "斜度太小，可能只是運氣"},
+        "stability": {"text": f"通常差 ±{trend.spread:.2f} {topic.unit}", "note": "看點離線多遠，越小越穩"},
+    }
 
 
 def _explain(topic: _Topic, count: int) -> str:

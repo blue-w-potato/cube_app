@@ -86,3 +86,8 @@ def test_cube_stays_visible_on_the_dark_background():
 def test_colors_are_only_written_in_the_theme_blocks():
     rules = re.sub(r":root \{.*?\}", "", STYLE, count=1, flags=re.DOTALL)
     assert re.findall(r"#[0-9a-f]{3,6}\b(?=[^{]*\})|rgb\(", rules) == []
+
+
+@pytest.mark.parametrize("colors", [LIGHT, DARK], ids=["淺色", "深色"])
+def test_trend_line_is_visible(colors):
+    assert _contrast(colors["trend"], colors["panel"]) >= 4.5

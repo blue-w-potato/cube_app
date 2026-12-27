@@ -22,7 +22,8 @@
   --notice: light-dark(#fff3cd, #4a3b12);
   --turning: light-dark(#257de0, #5b9bf0);
   --paused: light-dark(#f47230, #f58a4e);
-  --average: light-dark(#b7791f, #e5b84b);
+  --trend: light-dark(#9a6700, #e5b84b);
+  --trend-band: light-dark(rgb(229 184 75 / 30%), rgb(229 184 75 / 18%));
   --best: light-dark(#12a150, #4fd19c);
   --shadow: light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 40%));
   --backdrop: light-dark(rgb(0 0 0 / 35%), rgb(0 0 0 / 55%));
@@ -188,11 +189,15 @@ dialog p:empty { display: none; }
 .options div { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .options div + div { margin-top: 6px; }
 .options button { padding: 9px 4px; white-space: nowrap; }
+#trend { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 0; padding: 0 16px 10px; }
+#trend[hidden] { display: none; }
+#trend div { padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; }
+#trend dt, #trend dd + dd { color: var(--muted); font-size: 12px; font-weight: 400; }
+#trend dd { margin: 0; font-size: 17px; font-weight: 700; }
 #chart-summary { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; padding: 4px 20px 0; color: var(--muted); font-size: 14px; }
 #chart-summary strong { color: var(--text); }
 #chart-summary i { display: inline-block; margin-right: 6px; vertical-align: middle; }
 #chart-summary .best { width: 10px; height: 10px; border-radius: 50%; background: var(--best); }
-#chart-summary .average { width: 18px; border-top: 2px dashed var(--average); }
 #chart-empty { margin: auto; text-align: center; color: var(--muted); }
 #chart-progress { width: 280px; accent-color: var(--accent); }
 #chart { flex: 1; min-height: 0; margin: 12px 16px 14px; overflow: hidden; }
@@ -204,6 +209,8 @@ dialog p:empty { display: none; }
 #chart .axis { stroke: var(--axis); }
 #chart .line { fill: none; stroke: var(--turning); stroke-width: 2; stroke-linejoin: round; }
 #chart .point { fill: var(--turning); stroke: var(--panel); }
-#chart .average { stroke: var(--average); stroke-width: 1.5; stroke-dasharray: 6 5; }
+#chart .trend { stroke: var(--trend); stroke-width: 2.5; }
+#chart .trend.unclear { stroke-dasharray: 7 5; }
+#chart .trend-band { fill: var(--trend-band); }
 #chart .best { fill: var(--best); stroke: var(--panel); stroke-width: 2; }
 #chart .bar { fill: var(--turning); }

@@ -47,10 +47,21 @@ export class AnalysisScreen {
     const data = await this.api.get_chart(chosen.kind.key, chosen.topic.key, range ? Number(range) : null);
     if (chosen !== this.chosen || range !== this.range) return;      // 等待時又選了別的
     this.data = data;
+    this.#showTrend();
     this.#showSummary();
     this.#showMessage();
     this.#draw();
     Object.assign(element("chart").dataset, { kind: chosen.kind.key, topic: chosen.topic.key, range });
+  }
+
+  #showTrend() {
+    const { trend } = this.data;
+    element("trend").hidden = !trend;
+    if (!trend) return;
+    for (const name of ["improvement", "stability"]) {
+      element(name).textContent = trend[name].text;
+      element(`${name}-note`).textContent = trend[name].note;
+    }
   }
 
   #showSummary() {
@@ -82,11 +93,11 @@ export class AnalysisScreen {
   #draw() {
     const chart = element("chart");
     if (!this.data) return;
-    const { points, bars, unit, decimals, barWidth, summary, message } = this.data;
+    const { points, bars, unit, decimals, barWidth, summary, trend, message } = this.data;
     if (message) chart.replaceChildren();
     if (!chart.clientWidth || !chart.clientHeight) return;      // 畫面沒有顯示，之後大小改變時會再畫
     chart.setAttribute("aria-label", describe(this.chosen, this.data));
-    if (points.length) drawLine(chart, points, unit, decimals, summary);
+    if (points.length) drawLine(chart, points, unit, decimals, summary.best, trend && trend.line);
     else drawBars(chart, bars, unit, barWidth);
   }
 }
@@ -95,7 +106,7 @@ export class AnalysisScreen {
 function summaryItems({ summary: { count, latest, best, average }, unit, decimals }) {
   const shown = (value, digits = decimals) => `${value.toFixed(digits)} ${unit}`;
   const items = [["筆數", String(count)], ["最近", shown(latest)], ["最佳", shown(best.value), "best"]];
-  if (average !== null) items.push(["平均", shown(average, 2), "average"]);
+  if (average !== null) items.push(["平均", shown(average, 2)]);
   return items;
 }
 
@@ -103,5 +114,7 @@ function summaryItems({ summary: { count, latest, best, average }, unit, decimal
 function describe({ kind, topic }, data) {
   const title = `${topic.title}的${kind.title}`;
   if (data.bars.length) return `${title}：${data.bars.map(({ start, count }) => `${start} 有 ${count} 次`).join("、")}`;
-  return `${title}：${summaryItems(data).map(([name, text]) => `${name} ${text}`).join("、")}`;
+  const items = summaryItems(data);
+  if (data.trend) items.push(["進步幅度", data.trend.improvement.text], ["穩定度", data.trend.stability.text]);
+  return `${title}：${items.map(([name, text]) => `${name} ${text}`).join("、")}`;
 }

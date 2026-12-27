@@ -1,8 +1,9 @@
 import json
+import statistics
 
 import pytest
 
-from core.analysis import Bar, Point, distribution, four_stages, points_of, summarize_points
+from core.analysis import Bar, Point, distribution, four_stages, points_of, summarize_points, trend_of
 from core.history import SolveHistory
 from core.solve import Solve
 from core.stages import split_stages
@@ -152,3 +153,88 @@ def test_enough_solves_but_nothing_to_calculate(solves):
     unfinished = Solve(None, solves[0].scramble, solves[0].moves[:-1])
     result = trend(api_for([unfinished]), "十字")
     assert result["message"] and result["progress"] is None
+
+
+def _points(values):
+    return points_of([float(value) for value in values])
+
+
+def test_steady_progress_is_perfectly_stable_and_wild_solves_are_not():
+    """和使用者討論時的例子：同樣五個成績，只有順序不同。"""
+    steady, wild = trend_of(_points([20, 19, 18, 17, 16])), trend_of(_points([18, 20, 16, 19, 17]))
+    assert (steady.slope, steady.spread, steady.is_clear) == (pytest.approx(-1), pytest.approx(0), True)
+    assert (steady.start, steady.end) == (Point(1, 20.0), Point(5, 16.0))
+    assert (wild.slope, wild.is_clear) == (pytest.approx(-0.3), False)
+    assert wild.spread == pytest.approx(1.35, abs=0.005)
+
+
+def test_trend_agrees_with_the_standard_library(solves):
+    points = points_of([solve.seconds if index % 7 else None for index, solve in enumerate(solves)])
+    numbers, values = [point.number for point in points], [point.value for point in points]
+    expected, trend_line = statistics.linear_regression(numbers, values), trend_of(points)
+    assert trend_line.slope == pytest.approx(expected.slope)
+    assert trend_line.start.number == 2 and trend_line.end.number == 60           # 沒有值的那次仍佔次序
+    assert trend_line.end.value == pytest.approx(expected.intercept + expected.slope * 60)
+    distances = [value - expected.intercept - expected.slope * number for number, value in zip(numbers, values)]
+    assert trend_line.spread == pytest.approx(statistics.pstdev(distances))
+
+
+def test_clear_only_when_the_slope_beats_the_noise():
+    noise = [1, -1] * 20
+    assert trend_of(_points([20 - index * 0.1 + noise[index] for index in range(40)])).is_clear
+    assert not trend_of(_points([20 - index * 0.01 + noise[index] for index in range(40)])).is_clear
+    assert not trend_of(_points([16.1] * 40)).is_clear
+
+
+def _solves_lasting(solves, seconds):
+    """把模擬的解題改成指定的秒數。"""
+    changed = []
+    for solve, wanted in zip(solves, seconds, strict=True):
+        ratio = wanted / solve.seconds
+        moves = tuple(type(move)(move.notation, move.seconds * ratio) for move in solve.moves)
+        changed.append(Solve(solve.solved_at, solve.scramble, moves))
+    return changed
+
+
+def test_improvement_and_stability_in_words(solves):
+    noise = [0.5, -0.5] * 30
+    faster = trend(api_for(_solves_lasting(solves, [20 - i * 0.1 + noise[i] for i in range(60)])), "單次成績")["trend"]
+    assert faster["improvement"]["text"].startswith("每 10 次快 1.0") and faster["improvement"]["text"].endswith(" 秒")
+    assert faster["stability"]["text"] == "通常差 ±0.50 秒"
+    assert faster["line"]["isClear"]
+    slower = trend(api_for(_solves_lasting(solves, [10 + i * 0.1 for i in range(60)])), "單次成績")["trend"]
+    assert slower["improvement"]["text"] == "每 10 次慢 1.00 秒" and slower["stability"]["text"] == "通常差 ±0.00 秒"
+
+
+@pytest.mark.parametrize("change", [0, 0.0001])
+def test_tiny_changes_are_not_called_progress(solves, change):
+    result = trend(api_for(_solves_lasting(solves, [15 - i * change for i in range(60)])), "單次成績")["trend"]
+    assert result["improvement"]["text"] == "看不出明顯變化" and not result["line"]["isClear"]
+
+
+def test_each_topic_uses_its_own_words(solves):
+    """秒數一路變長，步數不變：TPS 變低，步數看不出變化。"""
+    api = api_for(_solves_lasting(solves, [10 + i * 0.2 for i in range(60)]))
+    assert trend(api, "TPS")["trend"]["improvement"]["text"].startswith("每 10 次低 ")
+    assert trend(api, "TPS")["trend"]["stability"]["text"].endswith(" 步／秒")
+    assert "慢" in trend(api, "PLL")["trend"]["improvement"]["text"]
+    shorter = [Solve(s.solved_at, s.scramble, s.moves[:50 - i // 2]) for i, s in enumerate([solves[0]] * 60)]
+    assert "少" in trend(api_for(shorter), "步數")["trend"]["improvement"]["text"]
+
+
+def test_trend_needs_twelve_solves(solves):
+    result = trend(api_for(solves[:8]), "單次成績")
+    assert result["trend"]["line"] is None and len(result["points"]) == 8
+    assert result["trend"]["improvement"]["text"] == result["trend"]["stability"]["text"] == "—"
+    assert all(number in result["trend"]["improvement"]["note"] for number in ("12", "8", "4"))
+    assert trend(api_for(solves[:12]), "單次成績")["trend"]["line"] is not None
+
+
+def test_trend_follows_the_range_and_skips_averages_and_distributions(solves):
+    api = api_for(solves)
+    recent = trend(api, "單次成績", 12)["trend"]["line"]
+    assert (recent["start"]["number"], recent["end"]["number"]) == (49, 60)
+    assert recent != trend(api, "單次成績")["trend"]["line"]
+    assert all(trend(api, title)["trend"] is None for title in ("AO5", "AO12", "AO50"))
+    assert all(bars(api, title)["trend"] is None for title in TOPICS)
+    assert trend(api_for([]), "單次成績")["trend"] is None

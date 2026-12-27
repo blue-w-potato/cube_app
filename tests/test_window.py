@@ -9,6 +9,7 @@ import winreg
 import pytest
 import webview
 
+from core.analysis import points_of, trend_of
 from core.cube import Cube, parse_turn
 from core.cube_source import Connection
 from core.history import SolveHistory
@@ -205,9 +206,10 @@ def _collect_analysis(js, window):
                 && document.querySelector('#chart').dataset.topic === optionsOf('topic')[{topic}].dataset.key""")
             result["shown"].append(js("""[trigger('kind').textContent.trim(), trigger('topic').textContent.trim(),
                 openMenus().length, document.querySelectorAll('#chart .point').length,
-                document.querySelectorAll('#chart .bar').length, document.querySelectorAll('#chart .average').length,
+                document.querySelectorAll('#chart .bar').length, document.querySelectorAll('#chart .trend').length,
                 document.querySelectorAll('#chart .best').length, document.querySelector('#chart-message').textContent,
-                document.querySelector('#chart-summary').textContent]"""))
+                document.querySelector('#chart-summary').textContent, !document.querySelector('#trend').hidden]"""))
+    result["trend"] = _collect_trend(js, window)
     js("optionsOf('topic')[0].click(); document.querySelector('[data-range=\"12\"]').click()")
     _wait(window, "document.querySelector('#chart').dataset.range === '12'")
     result["recent_bars"] = js("[...document.querySelectorAll('#chart .count')].map(item => Number(item.textContent))")
@@ -222,6 +224,26 @@ def _collect_analysis(js, window):
           return box.left < area.left - 1 || box.right > area.right + 1 || box.top < area.top - 1
             || box.bottom > area.bottom + 1; }).length; })()""")
     js("document.querySelector('[data-open=replay]').click()")
+    return result
+
+
+def _collect_trend(js, window):
+    """量回歸線與範圍的位置，換算回數值。"""
+    js("optionsOf('kind')[0].click(); optionsOf('topic')[1].click(); null")
+    _wait(window, "document.querySelector('#chart').dataset.topic === 'single' && document.querySelector('#chart .trend')")
+    result = js("""(() => { const all = name => [...document.querySelectorAll(`#chart ${name}`)];
+        const ticks = all('.tick'), grid = all('.grid'), height = item => Number(item.getAttribute('y1'));
+        const [low, high] = [0, ticks.length - 1].map(at => [Number(ticks[at].textContent), height(grid[at])]);
+        const value = y => low[0] + (y - low[1]) / (high[1] - low[1]) * (high[0] - low[0]);
+        const [line] = all('.trend'), [band] = all('.trend-band'), dots = all('.point');
+        const at = (item, name) => Number(item.getAttribute(name));
+        const corners = band.getAttribute('points').split(' ').map(pair => pair.split(',').map(Number));
+        return { line: [value(at(line, 'y1')), value(at(line, 'y2'))], ends: [at(line, 'x1'), at(line, 'x2')],
+          dots: [at(dots[0], 'cx'), at(dots.at(-1), 'cx')], band: corners.map(([, y]) => value(y)),
+          inside: corners.every(([, y]) => y >= high[1] - 0.5 && y <= low[1] + 0.5),
+          dashed: getComputedStyle(line).strokeDasharray !== 'none',
+          texts: ['improvement', 'stability'].map(name => document.querySelector(`#${name}`).textContent) }; })()""")
+    js("optionsOf('kind')[1].click()")                # 接下來要檢查長條圖
     return result
 
 
@@ -658,7 +680,9 @@ def test_each_choice_shows_one_chart(observed):
     assert [(kind, topic) for kind, topic, *_ in shown] == [(kind, topic) for kind in KINDS for topic in TOPICS]
     lines, bars = shown[:len(TOPICS)], shown[len(TOPICS):]
     assert [row[3] for row in lines] == [61, 61, 57, 50, 12, 61, 61, 60, 60, 60, 60]
-    assert [row[5] for row in lines] == [1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1]          # AO 不再畫平均
+    assert [row[5] for row in lines] == [1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1]          # AO 沒有回歸線
+    assert [row[9] for row in lines] == [row[5] == 1 for row in lines]              # 有線才有卡片
+    assert not any(row[9] for row in bars)
     assert all(row[4] == 0 and row[6] == 1 for row in lines)
     assert all(row[3] == 0 and row[4] >= 1 and row[5] == row[6] == 0 for row in bars)
     assert all(row[2] == 0 and row[7] == "" and "最佳" in row[8] for row in shown)
@@ -718,3 +742,16 @@ def test_each_theme_changes_the_page_and_the_title_bar(observed):
     assert observed["appearance"]["chosen"] == [
         ([title], dark, dark, color[dark])
         for title, dark in [("使用裝置主題", device), ("深色主題", True), ("淺色主題", False)]]
+
+
+def test_trend_line_and_band_are_drawn_where_they_belong(observed):
+    """圖上有 60 筆加上一筆沒解完的，和視窗裡的紀錄相同。"""
+    drawn, solves = observed["analysis"]["trend"], observed["solves"]
+    seconds = [solve.seconds for solve in solves] + [solves[0].moves[-2].seconds]
+    expected = trend_of(points_of(seconds))
+    start, end, spread = expected.start.value, expected.end.value, expected.spread
+    assert drawn["line"] == pytest.approx([start, end], abs=0.01)
+    assert drawn["ends"] == pytest.approx(drawn["dots"], abs=0.1)
+    assert drawn["band"] == pytest.approx([start + spread, end + spread, end - spread, start - spread], abs=0.01)
+    assert drawn["inside"] and drawn["dashed"] == (not expected.is_clear)
+    assert drawn["texts"][1] == f"通常差 ±{spread:.2f} 秒"

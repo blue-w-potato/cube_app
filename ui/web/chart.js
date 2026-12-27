@@ -1,4 +1,4 @@
-// 畫折線圖與長條圖（SVG）。只認識點和長條，不知道它們代表什麼。
+// 畫折線圖與長條圖（SVG）。只認識點、線和長條，不知道它們代表什麼。
 
 const SVG = "http://www.w3.org/2000/svg";
 const MARGIN = { top: 28, right: 24, bottom: 48, left: 56 };
@@ -6,10 +6,14 @@ const MOST_DOTS = 60;            // 點太多時會糊成一片，只畫線
 const WIDEST_BAR = 90;
 const LABEL_SPACE = 34;          // 標籤之間至少隔多遠才不會重疊
 
-/** points：[{ number, value }]，由舊到新。decimals 是數值的小數位數。best 是其中一點；average 可以是 null。 */
-export function drawLine(container, points, unit, decimals, { best, average }) {
+/** points：[{ number, value }]，由舊到新。decimals 是數值的小數位數。best 是其中一點。
+ *  trend：直線的兩端與上下範圍 { start, end, spread, isClear }，沒有就是 null。 */
+export function drawLine(container, points, unit, decimals, best, trend) {
   const area = prepare(container);
   const values = points.map(({ value }) => value);
+  if (trend) {                   // 刻度要放得下整條線與範圍
+    for (const { value } of [trend.start, trend.end]) values.push(value - trend.spread, value + trend.spread);
+  }
   const scaleY = ticksFor(Math.min(...values), Math.max(...values), 5, decimals ? 0.1 : 1);
   const [first, last] = [points[0].number, points.at(-1).number];
   const x = (number) => (first === last ? (area.left + area.right) / 2
@@ -23,13 +27,21 @@ export function drawLine(container, points, unit, decimals, { best, average }) {
   for (const number of numbers) {
     area.add("text", { x: x(number), y: area.bottom + 18, "text-anchor": "middle" }, number);
   }
+  if (trend) {
+    const { start, end, spread } = trend;
+    const corners = [[start, spread], [end, spread], [end, -spread], [start, -spread]];
+    area.add("polygon", { class: "trend-band",
+      points: corners.map(([{ number, value }, distance]) => `${x(number)},${y(value + distance)}`).join(" ") });
+  }
   area.add("polyline", { points: points.map((point) => `${x(point.number)},${y(point.value)}`).join(" "), class: "line" });
   for (const point of points) {
     const isShown = points.length <= MOST_DOTS || point === points.at(-1);
     area.add("circle", { cx: x(point.number), cy: y(point.value), r: isShown ? 4 : 0, class: "point" });
   }
-  if (average !== null) {
-    area.add("line", { x1: area.left, x2: area.right, y1: y(average), y2: y(average), class: "average" });
+  if (trend) {
+    const { start, end, isClear } = trend;
+    area.add("line", { x1: x(start.number), x2: x(end.number), y1: y(start.value), y2: y(end.value),
+      class: isClear ? "trend" : "trend unclear" });
   }
   area.add("circle", { cx: x(best.number), cy: y(best.value), r: 6, class: "best" });
   const latest = points.at(-1);
