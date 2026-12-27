@@ -53,6 +53,11 @@ class ScrambleGuide:
         return bool(self._todos) and self._todos[0].step is None
 
     @property
+    def has_corrections(self) -> bool:
+        """還有轉錯的部分沒轉回來；不一定是下一步。"""
+        return any(todo.step is None for todo in self._todos)
+
+    @property
     def done(self) -> tuple[bool, ...]:
         remaining = {todo.step for todo in self._todos}
         return tuple(index not in remaining for index in range(len(self.steps)))

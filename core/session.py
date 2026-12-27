@@ -13,6 +13,10 @@ from core.cube_source import Connection
 from core.scramble import ScrambleGuide, make_scramble
 from core.solve import Solve, TimedMove
 
+# 換掉打亂公式時，告訴使用者原因
+_NOW_SOLVED = "方塊已還原，換了一組新的打亂"
+_NOW_CURRENT = "已改成方塊現在的樣子，換了一組新的打亂"
+
 
 class Phase(Enum):
     WAITING = "waiting"            # 還不知道方塊長怎樣
@@ -76,7 +80,10 @@ class SolveSession:
     def on_state(self, facelets: str) -> None:
         with self._lock:
             if self._cube and self._cube.facelets() == facelets:
-                return                            # 和記得的相同，代表沒有漏掉轉動
+                # 和記得的相同，代表沒有漏掉轉動。只有轉錯還沒轉回來時，才以現在的樣子為準重新開始
+                if self._phase is Phase.SCRAMBLING and self._guide.has_corrections:
+                    self._begin_scramble(_NOW_SOLVED if self._cube.is_solved() else _NOW_CURRENT)
+                return
             self._cube = Cube(facelets)
             is_interrupted = self._phase in (Phase.READY, Phase.SOLVING)
             self._begin_scramble("途中遺失了一些轉動，這次不計" if is_interrupted else "")
@@ -90,7 +97,7 @@ class SolveSession:
                 self._guide.turn(notation)
                 if self._cube.is_solved() and not self._scramble_began_solved:
                     # 使用者自己還原了，不必再轉回亂的樣子
-                    self._begin_scramble("方塊已還原，換了一組新的打亂")
+                    self._begin_scramble(_NOW_SOLVED)
                 elif self._guide.is_finished:
                     self._get_ready()
                 return

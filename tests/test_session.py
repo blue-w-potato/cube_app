@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from core.cube import Cube, parse_turn
+from core.cube import SOLVED_FACELETS, Cube, parse_turn
 from core.cube_source import Connection
 from core.session import Phase, SolveSession
 from tests.test_scramble import quarter_turns
@@ -199,3 +199,54 @@ def test_stopping_the_connection_before_the_first_turn_changes_nothing(player):
     player.session.on_connection(Connection.IDLE, "")
     player.connect()
     assert player.progress.phase is Phase.READY
+
+
+def test_mark_solved_after_solving_another_way_starts_over(player):
+    """上油時亂轉，再走別條路還原：方塊好了，但流程還記得轉錯的步驟。"""
+    for _ in range(6):                               # 重複六次剛好回到還原
+        for turn in ["R", "U", "R'", "U'"]:
+            player.turn(turn)
+    assert player.cube.is_solved() and player.progress.is_correction
+    before = player.progress.steps
+
+    player.session.on_state(SOLVED_FACELETS)         # 按下「設為已還原」
+    assert player.progress.steps != before and "已還原" in player.progress.notice
+    assert not player.progress.is_correction and player.progress.next_turn == player.progress.steps[0]
+    player.turned.clear()
+    player.scramble()
+    assert player.progress.phase is Phase.READY and player.progress.notice == ""
+    player.undo_all()
+    assert len(player.recorded) == 1
+
+
+OPPOSITE = {"U": "D", "D": "U", "R": "L", "L": "R", "F": "B", "B": "F"}
+BESIDE = {"U": "R", "D": "R", "R": "F", "L": "F", "F": "U", "B": "U"}
+
+
+@pytest.mark.parametrize("wrong_face", [OPPOSITE, BESIDE], ids=["對面", "旁邊"])
+def test_resynchronize_after_wrong_turns_starts_from_the_current_look(player, wrong_face):
+    # 轉錯對面時，畫面會先提示原本該做的那一步
+    face = wrong_face[player.progress.next_turn[0]]
+    while player.progress.steps[1][0] == face:       # 剛好是第二步就不算轉錯，換一組
+        player.session.restart()
+        face = wrong_face[player.progress.next_turn[0]]
+    player.turn(face)
+    player.connect()                                 # 按下「重新同步」，方塊回報現在的樣子
+    assert not player.progress.is_correction and "現在的樣子" in player.progress.notice
+    player.scramble()
+    ready = player.cube.facelets()
+    player.undo_all()
+    assert [solve.scramble for solve in player.recorded] == [ready]
+
+
+def test_resynchronize_keeps_correct_progress(player):
+    for turn in quarter_turns(player.progress.next_turn):
+        player.turn(turn)
+    before = player.progress
+    player.connect()
+    assert before.done[0] and player.progress == before
+    player.scramble()
+    player.undo_all(keep=3)
+    before = player.progress
+    player.connect()
+    assert before.phase is Phase.SOLVING and player.progress == before
