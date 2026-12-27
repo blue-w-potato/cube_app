@@ -4,6 +4,7 @@ import pytest
 
 from core.cube import SOLVED_FACELETS, Cube, parse_turn
 from core.cube_source import Connection
+from core.orientation import Orientation
 from core.session import Phase, SolveSession
 from tests.test_scramble import quarter_turns
 
@@ -31,6 +32,10 @@ class Player:
         self.cube.turn(parse_turn(notation))
         self.turned.append(notation)
         self.session.on_turn(notation, self.time)
+
+    def orient(self, gap=0.05, w=1.0):
+        self.time += gap
+        self.session.on_orientation(Orientation(self.time, w, 0.0, 0.0, 0.0))
 
     def scramble(self):
         while self.progress.phase is Phase.SCRAMBLING:
@@ -263,3 +268,112 @@ def test_timer_starts_from_the_computer_clock(player):
     player.undo_all()
     [solve] = player.recorded
     assert player.progress.started_at is None and solve.seconds == pytest.approx((len(solve.moves) - 1) * 0.5)
+
+
+def orientation_times(solve):
+    return [orientation.seconds for orientation in solve.orientations]
+
+
+def test_orientations_are_kept_from_one_second_before_the_first_turn(player):
+    player.scramble()
+    for _ in range(12):
+        player.orient(gap=0.25, w=0.2)               # 等待 3 秒，只有最後 1 秒有用
+    player.turn("R", gap=0.25)
+    player.orient(gap=0.25, w=0.3)
+    player.undo_all()
+
+    [solve] = player.recorded                        # 完成的當下就有，不等後面的資料
+    assert orientation_times(solve) == pytest.approx([-1, -0.75, -0.5, -0.25, 0.25])
+    assert [orientation.w for orientation in solve.orientations] == [0.2] * 4 + [0.3]
+
+
+def test_old_orientations_do_not_pile_up_while_waiting(player):
+    player.scramble()
+    for _ in range(1000):
+        player.orient()
+    assert len(player.session._orientations) <= 21
+
+
+def test_orientations_before_a_reconnection_are_dropped_when_too_old(player):
+    player.scramble()
+    player.orient(w=0.1)
+    player.session.on_connection(Connection.DISCONNECTED, "")
+    player.time += 10
+    player.connect()
+    assert player.progress.phase is Phase.READY
+    player.turn("R", gap=0)                          # 重連後還沒收到方向就開始轉
+    player.orient(w=0.2)
+    player.undo_all()
+    assert [orientation.w for orientation in player.recorded[0].orientations] == [0.2]
+
+
+def test_orientation_times_never_go_backwards(player):
+    player.scramble()
+    player.turn("R")
+    player.orient(gap=0.5)
+    player.orient(gap=-0.25)                         # 藍牙卡住後，換算的時間可能倒退
+    player.orient(gap=0.5)
+    player.undo_all()
+    assert orientation_times(player.recorded[0]) == pytest.approx([0.5, 0.5, 0.75])
+
+
+def lose_a_turn(player):
+    player.cube.turn(parse_turn("R"))                # 這一步沒有被通知
+    player.turned.append("R")
+    player.connect()
+
+
+@pytest.mark.parametrize("discard", [
+    lambda player: player.session.restart(),
+    lambda player: player.session.on_connection(Connection.IDLE, ""),
+    lose_a_turn,
+], ids=["取消", "停止連線", "漏掉轉動"])
+def test_orientations_of_a_discarded_solve_are_dropped(player, discard):
+    player.scramble()
+    player.turn("U")
+    player.orient(w=0.1)
+    discard(player)
+    assert player.progress.phase is Phase.SCRAMBLING and not player.session._orientations
+    player.scramble()
+    player.orient(w=0.2)
+    player.undo_all()
+    assert [orientation.w for orientation in player.recorded[0].orientations] == [0.2]
+
+
+def test_a_short_disconnection_keeps_the_orientations_of_the_solve(player):
+    player.scramble()
+    player.turn("R")
+    player.orient(w=0.1)
+    player.session.on_connection(Connection.DISCONNECTED, "")
+    player.time += 5
+    player.connect()
+    player.orient(w=0.2)
+    player.undo_all()
+    assert [orientation.w for orientation in player.recorded[0].orientations] == [0.1, 0.2]
+
+
+def test_orientations_do_not_change_the_timing(player):
+    player.session.on_orientation(Orientation(1.0, 1.0, 0.0, 0.0, 0.0))
+    player.scramble()
+    count = len(player.turned)
+    player.orient(gap=3)
+    assert player.progress.phase is Phase.READY and player.progress.started_at is None
+    player.undo_all()
+    [solve] = player.recorded
+    assert len(solve.moves) == count and solve.seconds == pytest.approx((count - 1) * 0.5)
+
+
+def test_solve_without_a_gyroscope_has_no_orientations(player):
+    player.scramble()
+    player.undo_all()
+    assert player.recorded[0].orientations == ()
+
+
+def test_orientations_while_scrambling_are_not_collected(player):
+    while player.progress.phase is Phase.SCRAMBLING:
+        for turn in quarter_turns(player.progress.next_turn):
+            player.orient(w=0.1)
+            player.turn(turn, gap=0.05)
+    player.orient(w=0.2)
+    player.undo_all()                                # 打亂完 0.55 秒就開始，打亂中的方向也在 1 秒內
+    assert [orientation.w for orientation in player.recorded[0].orientations] == [0.2]

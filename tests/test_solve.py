@@ -1,6 +1,9 @@
+from dataclasses import replace
+
 import pytest
 
 from core.cube import SOLVED_FACELETS
+from core.orientation import Orientation
 from core.solve import Pause, Solve, TimedMove
 
 
@@ -36,3 +39,9 @@ def test_times_going_backwards_rejected():
 def test_first_move_must_be_at_zero(first):
     with pytest.raises(ValueError):
         solve_with_times(first, 3)
+
+
+def test_orientations_do_not_affect_equality():
+    solve = solve_with_times(0, 1)
+    assert solve.orientations == ()
+    assert replace(solve, orientations=(Orientation(0.5, 1.0, 0.0, 0.0, 0.0),)) == solve

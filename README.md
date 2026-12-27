@@ -107,7 +107,7 @@ AO 的算法是去掉最快與最慢各 5%（無條件進位）再平均。
 
 ## 開發方式
 
-分成十四代漸進開發，與 AI（Claude Code）協作。每一代都先寫規格、再寫測試、最後實作，並逐項驗收；規格保留在 `specs/`：
+分成十五代漸進開發，與 AI（Claude Code）協作。每一代都先寫規格、再寫測試、最後實作，並逐項驗收；規格保留在 `specs/`：
 
 1. [歷史重播](specs/01-歷史重播.md)
 2. [階段拆解](specs/02-階段拆解.md)
@@ -123,6 +123,7 @@ AO 的算法是去掉最快與最慢各 5%（無條件進位）再平均。
 12. [審查後的修正](specs/12-審查後的修正.md)
 13. [分辨半轉與連轉](specs/13-分辨半轉與連轉.md)
 14. [顯示紀錄](specs/14-顯示紀錄.md)
+15. [記錄拿法](specs/15-記錄拿法.md)
 
 ## 已知限制
 
@@ -133,4 +134,4 @@ AO 的算法是去掉最快與最慢各 5%（無條件進位）再平均。
 
 ## 授權
 
-[GPLv3](LICENSE)。藍牙協定取自 [cstimer](https://github.com/cs0x7f/cstimer)，其他用到的套件列在 [THIRD_PARTY.md](THIRD_PARTY.md)。
+[GPLv3](LICENSE)。藍牙協定取自 [cstimer](https://github.com/cs0x7f/cstimer)，陀螺儀資料的格式取自 [smartcube-web-bluetooth](https://github.com/poliva/smartcube-web-bluetooth)，其他用到的套件列在 [THIRD_PARTY.md](THIRD_PARTY.md)。

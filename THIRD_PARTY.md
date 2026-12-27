@@ -7,6 +7,7 @@
 | 專案 | 用在哪裡 | 授權 |
 |---|---|---|
 | [cstimer](https://github.com/cs0x7f/cstimer) | `sources/moyu_protocol.py`：威龍 WCU_MY32 的金鑰常數、加解密方式與封包格式，取自 `moyu32cube.js`，以 Python 重新撰寫 | GPLv3 |
+| [smartcube-web-bluetooth](https://github.com/poliva/smartcube-web-bluetooth) | `sources/moyu_protocol.py`：陀螺儀封包（種類 171）的格式；`tools/gyro_probe.py`：開啟陀螺儀的指令。取自 `moyu32.ts`，以 Python 重新撰寫 | [MIT](tools/licenses/smartcube-web-bluetooth.txt) |
 
 ## 放在專案內的程式
 

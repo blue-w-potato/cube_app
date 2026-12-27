@@ -59,6 +59,7 @@ def _copy_documents() -> None:
     _copy_into(licenses / "Python", Path(sys.base_prefix) / "LICENSE.txt")
     _copy_into(licenses / "three.js", ROOT / "ui" / "web" / "vendor" / "three" / "LICENSE")
     _copy_into(licenses / "WebView2", ROOT / "tools" / "licenses" / "WebView2.txt")     # pywebview 帶了它卻沒附授權
+    _copy_into(licenses / "smartcube-web-bluetooth", ROOT / "tools" / "licenses" / "smartcube-web-bluetooth.txt")
     for name in runtime_packages():
         package = distribution(name)
         for file in package.files or []:

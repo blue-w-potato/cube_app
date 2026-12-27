@@ -1,6 +1,7 @@
 """用假的藍牙套件檢查連線流程。假方塊和真的一樣：金鑰不對的指令，它聽不懂就不回應。"""
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 from bleak.exc import BleakError
@@ -10,7 +11,7 @@ from core.cube_source import Connection
 from sources import bluetooth_cube
 from sources.bluetooth_cube import BluetoothCube, candidate_macs
 from sources.moyu_protocol import MoyuCipher
-from tests.moyu_packets import MAC, battery_packet, status_packet, turn_packet
+from tests.moyu_packets import MAC, battery_packet, orientation_packet, status_packet, turn_packet
 
 
 class Device:
@@ -83,7 +84,7 @@ class FakeClient:
 class Recorder:
     def __init__(self):
         self.connections, self.messages, self.states, self.turns, self.batteries = [], [], [], [], []
-        self.times = []
+        self.times, self.orientations = [], []
 
     def on_connection(self, connection, message):
         self.connections.append(connection)
@@ -95,6 +96,9 @@ class Recorder:
     def on_turn(self, notation, seconds):
         self.turns.append(notation)
         self.times.append(seconds)
+
+    def on_orientation(self, orientation):
+        self.orientations.append(orientation)
 
     def on_battery(self, percent):
         self.batteries.append(percent)
@@ -307,3 +311,56 @@ def test_gap_across_a_reconnection_is_correct(bluetooth, cube):
     bluetooth.clients[1].send(turn_packet(2, ["F"], [6000]))
     wait_for(lambda: recorder.turns == ["R", "F"])
     assert recorder.times[1] - recorder.times[0] == pytest.approx(6)
+
+
+def test_orientation_uses_the_same_timeline_as_turns(bluetooth, cube, monkeypatch):
+    recorder, clock = connect(cube), SimpleNamespace(now=0.0)
+    monkeypatch.setattr(bluetooth_cube, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+
+    def arrive(now, packet):
+        clock.now, count = now, len(recorder.turns) + len(recorder.orientations)
+        bluetooth.clients[0].send(packet)
+        wait_for(lambda: len(recorder.turns) + len(recorder.orientations) > count)
+
+    arrive(98.5, orientation_packet(1, 0, 0, 0))
+    arrive(99.0, turn_packet(1, ["R"], [100]))
+    arrive(100.05, turn_packet(2, ["U"], [1000]))
+    arrive(100.55, orientation_packet(0, -0.6, 0.8, 0))
+    assert recorder.times == pytest.approx([99, 100])
+    first, second = recorder.orientations
+    assert (first.seconds, first.w, first.x, first.y, first.z) == pytest.approx((98.5, 1, 0, 0, 0))
+    assert (second.seconds, second.w, second.x, second.y, second.z) == pytest.approx((100.5, 0, -0.6, 0.8, 0))
+
+
+def test_bad_orientation_does_not_break_the_connection(bluetooth, cube):
+    recorder = connect(cube)
+    bluetooth.clients[0].send(orientation_packet(0.5, 0, 0, 0))
+    bluetooth.clients[0].send(MoyuCipher(MAC).encrypt(bytes([171, 0, 0, 0, 64]) + bytes(11)))      # 只有 16 位元組
+    bluetooth.clients[0].send(turn_packet(1, ["R"], [100]))
+    wait_for(lambda: recorder.turns == ["R"])
+    assert recorder.orientations == [] and len(bluetooth.clients) == 1
+
+
+def test_orientation_is_ignored_until_the_key_is_confirmed(bluetooth, cube):
+    """用錯的金鑰解密，也可能剛好像方向封包。"""
+    bluetooth.answers_state = False
+    recorder = Recorder()
+    cube.start(recorder)
+    wait_for(lambda: bluetooth.clients and bluetooth.clients[0].requests)
+    bluetooth.clients[0].send(orientation_packet(1, 0, 0, 0))
+    wait_for(lambda: len(bluetooth.clients) >= 2)
+    assert recorder.orientations == []
+    bluetooth.answers_state = True
+    wait_for(lambda: Connection.CONNECTED in recorder.connections)
+    bluetooth.clients[-1].send(orientation_packet(1, 0, 0, 0))
+    wait_for(lambda: len(recorder.orientations) == 1)
+
+
+def test_orientation_is_ignored_until_the_key_is_confirmed_again(bluetooth, cube):
+    recorder = connect(cube)
+    bluetooth.answers_state = False
+    bluetooth.clients[0].drop()
+    wait_for(lambda: len(bluetooth.clients) == 2 and bluetooth.clients[1].requests)
+    bluetooth.clients[1].send(orientation_packet(1, 0, 0, 0))
+    wait_for(lambda: len(bluetooth.clients) >= 3)
+    assert recorder.orientations == []

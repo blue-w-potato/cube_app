@@ -42,6 +42,10 @@ def append_solve(path: Path, solve: Solve) -> None:
         "move_log": [[move.notation, move.seconds] for move in solve.moves],
         "scramble": solve.scramble,
     }
+    if solve.orientations:
+        record["orientations"] = [
+            [round(each.seconds, 3), *(round(value, 4) for value in (each.w, each.x, each.y, each.z))]
+            for each in solve.orientations]
     with _write_lock:
         _append_line(path, json.dumps(record, ensure_ascii=False).encode("utf-8"))
 

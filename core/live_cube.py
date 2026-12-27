@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from threading import Lock
 
 from core.cube_source import Connection
+from core.orientation import Orientation
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,9 @@ class LiveCube:
     def on_connection(self, connection: Connection, message: str) -> None:
         with self._lock:
             self._state = replace(self._state, connection=connection, message=message)
+
+    def on_orientation(self, orientation: Orientation) -> None:
+        """畫面還沒有用到方向。"""
 
     def on_battery(self, percent: int) -> None:
         with self._lock:

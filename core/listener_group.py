@@ -4,6 +4,7 @@ from __future__ import annotations
 from threading import Lock
 
 from core.cube_source import Connection, CubeListener
+from core.orientation import Orientation
 
 
 class ListenerGroup:
@@ -25,6 +26,11 @@ class ListenerGroup:
         with self._lock:
             for listener in self._listeners:
                 listener.on_turn(notation, seconds)
+
+    def on_orientation(self, orientation: Orientation) -> None:
+        with self._lock:
+            for listener in self._listeners:
+                listener.on_orientation(orientation)
 
     def on_battery(self, percent: int) -> None:
         with self._lock:

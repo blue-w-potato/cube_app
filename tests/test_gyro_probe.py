@@ -13,7 +13,7 @@ from bleak.exc import BleakError
 from core.cube import Cube, parse_turn
 from sources import bluetooth_cube
 from sources.moyu_protocol import MoyuCipher
-from tests.moyu_packets import MAC, turn_packet
+from tests.moyu_packets import MAC, orientation_packet, turn_packet
 from tests.test_bluetooth_cube import Advertisement, FakeBluetooth, FakeClient, wait_for
 from tools import gyro_probe
 from tools.gyro_probe import STEPS, Packet, ProbeCube, Segment, Session, output_folder, run, summarize
@@ -245,6 +245,13 @@ def test_can_continue_without_gyro(probe):
     probe.during("a", lambda: None)
     probe.run()
     assert probe.code == 0 and len(probe.data["segments"]) == 7 and NO_GYRO in probe.screen
+
+
+def test_valid_gyro_packets_do_not_disturb_the_tool(probe, caplog):
+    probe.during("c", lambda: probe.send(orientation_packet(1, 0, 0, 0), encrypted(99)))
+    probe.run()
+    assert caplog.records == []                      # 通知裡出錯時，asyncio 只會記錄下來，不會讓測試失敗
+    assert probe.code == 0 and len(probe.saved(171)) == 2 and len(probe.saved(99)) == 1
 
 
 def test_unknown_and_broken_packets_are_kept(probe):

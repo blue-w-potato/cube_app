@@ -123,7 +123,7 @@ def test_package_contents():
     assert {name for name in names if not name.endswith("/")} == files
     assert not [name for name in names if name.endswith(".jsonl")]           # 不含任何人的成績
     assert {"CubeApp/CubeApp.exe", "CubeApp/使用說明.txt", "CubeApp/licenses/LICENSE"} <= names
-    for package in ("bleak", "pywebview", "pythonnet", "three.js", "Python", "WebView2"):
+    for package in ("bleak", "pywebview", "pythonnet", "three.js", "Python", "WebView2", "smartcube-web-bluetooth"):
         assert any(name.startswith(f"CubeApp/licenses/{package}/") for name in names), package
 
 

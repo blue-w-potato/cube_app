@@ -15,7 +15,7 @@ class TurnTracker:
     def __init__(self) -> None:
         self._turn_count: int | None = None       # None 表示不知道方塊轉到第幾步
         self._last_turn_at: float | None = None   # 最後一步的時間，由第一包到達的時刻往下累加
-        self._last_arrived_at = 0.0               # 上一包到達電腦的時刻
+        self._last_arrived_at = 0.0               # 上一個有新轉動的封包到達電腦的時刻
         self._last_count: int | None = None       # 最後一步是第幾步
         self._is_continuous = True                # 下一步是不是緊接著最後一步
 
@@ -43,6 +43,12 @@ class TurnTracker:
         self._turn_count = packet.turn_count
         new_turns = packet.recent[len(packet.recent) - new_count:]
         return self._add_times(new_turns, arrived_at) if new_turns else []
+
+    def to_turn_time(self, arrived_at: float) -> float:
+        """把到達時刻換算到轉動的時間軸：扣掉最後一步到達時比累加時間晚了多少。還沒有轉動時不調整。"""
+        if self._last_turn_at is None:
+            return arrived_at
+        return arrived_at - (self._last_arrived_at - self._last_turn_at)
 
     def _add_times(self, turns: tuple[tuple[str, float], ...], arrived_at: float) -> list[tuple[str, float]]:
         """用方塊自己量的間隔往上累加，因為封包到達的時間會忽快忽慢。"""

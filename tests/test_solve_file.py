@@ -1,8 +1,10 @@
 import json
+from dataclasses import replace
 
 import pytest
 
 from core.cube import SOLVED_FACELETS
+from core.orientation import Orientation
 from storage import solve_file
 from storage.solve_file import append_solve, delete_solve, load_solves
 from tests.simulated_solves import simulated_solves
@@ -137,3 +139,40 @@ def test_an_undecodable_line_only_affects_itself(tmp_path):
     delete_solve(path, solves[1])
     assert path.read_bytes() == lines[0] + broken + lines[3]          # 壞行連換行的寫法都不改
     assert load_solves(path.with_name("deleted.jsonl")) == ([solves[1]], [])
+
+
+ORIENTATIONS = (Orientation(-0.98765, 0.0134, 0.83333, 0.552, -0.02764), Orientation(1.5, 1.0, 0.0, 0.0, 0.0))
+
+
+def test_orientations_are_saved_as_the_last_field_only(tmp_path):
+    plain, path, solve = tmp_path / "plain.jsonl", tmp_path / "solves.jsonl", simulated_solves(1)[0]
+    append_solve(plain, solve)
+    append_solve(path, replace(solve, orientations=ORIENTATIONS))
+    added = b', "orientations": [[-0.988, 0.0134, 0.8333, 0.552, -0.0276], [1.5, 1.0, 0.0, 0.0, 0.0]]}\n'
+    assert path.read_bytes() == plain.read_bytes().removesuffix(b"}\n") + added
+
+
+def test_a_solve_without_orientations_is_saved_exactly_as_before(tmp_path):
+    path, [solve] = tmp_path / "solves.jsonl", load_solves(write(tmp_path, json.dumps(GOOD)))[0]
+    append_solve(path, solve)
+    assert path.read_text(encoding="utf-8") == (
+        '{"version": 1, "wall_time": "2026-12-03T10:23:30", "seconds": 1.0, "moves": 2, "pauses": [1.0], '
+        '"move_log": [["R", 0.0], ["R\'", 1.0]], "scramble": "' + SOLVED_FACELETS + '"}\n')
+
+
+def test_orientations_are_ignored_when_loading(tmp_path):
+    solves, problems = load_solves(write(tmp_path, json.dumps({**GOOD, "orientations": "看不懂也沒關係"})))
+    assert problems == [] and solves[0].orientations == ()
+
+
+@pytest.mark.parametrize("is_reloaded", [False, True])
+def test_deleting_a_solve_with_orientations_moves_the_whole_line(tmp_path, is_reloaded):
+    """剛解完的那筆在記憶體裡有方向，重新開啟後讀到的沒有；兩種都要刪得掉。"""
+    path, solves = tmp_path / "solves.jsonl", simulated_solves(2)
+    solves[0] = replace(solves[0], orientations=ORIENTATIONS)
+    for solve in solves:
+        append_solve(path, solve)
+    lines = path.read_bytes().splitlines(keepends=True)
+    delete_solve(path, load_solves(path)[0][0] if is_reloaded else solves[0])
+    assert path.read_bytes() == lines[1]
+    assert path.with_name("deleted.jsonl").read_bytes() == lines[0] and b"orientations" in lines[0]

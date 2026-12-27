@@ -1,9 +1,11 @@
 """威龍 WCU_MY32 的通訊格式：加解密，以及位元組與封包之間的轉換。
 
 協定內容取自開源專案 cstimer 的 moyu32cube.js（GPLv3），完整說明在 specs/03-即時連線.md。
+陀螺儀封包的格式取自 poliva/smartcube-web-bluetooth 的 moyu32.ts（MIT），已用真方塊證實，見 specs/15-記錄拿法.md。
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -13,12 +15,13 @@ from core.cube import Cube
 
 NOTIFY_UUID = "0783b03e-7735-b5a0-1760-a305d2795cb1"     # 方塊 → 電腦
 WRITE_UUID = "0783b03e-7735-b5a0-1760-a305d2795cb2"      # 電腦 → 方塊
-INFO, STATUS, BATTERY, TURN = 161, 163, 164, 165
+INFO, STATUS, BATTERY, TURN, GYRO = 161, 163, 164, 165, 171
 
 _BASE_KEY = bytes([21, 119, 58, 92, 103, 14, 45, 31, 23, 103, 42, 19, 155, 103, 82, 87])
 _BASE_IV = bytes([17, 35, 38, 37, 134, 42, 44, 59, 85, 6, 127, 49, 126, 103, 33, 87])
 _FACES = "FBUDLR"            # 這款方塊給各面的編號順序
 _BLOCK = 16                  # AES 一次處理 16 位元組
+_LENGTH_TOLERANCE = 0.01     # 四元數的長度應該是 1，相差更多就不是方向
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,15 @@ class BatteryPacket:
 class TurnPacket:
     turn_count: int
     recent: tuple[tuple[str, float], ...]     # 最近 5 步（步法、與前一步間隔的秒數），由舊到新
+
+
+@dataclass(frozen=True)
+class OrientationPacket:
+    """中心塊的方向，長度為 1 的四元數。"""
+    w: float
+    x: float
+    y: float
+    z: float
 
 
 class MoyuCipher:
@@ -79,8 +91,8 @@ def request(cipher: MoyuCipher, kind: int) -> bytes:
     return cipher.encrypt(bytes([kind]) + bytes(19))
 
 
-def parse_packet(data: bytes) -> StatusPacket | BatteryPacket | TurnPacket | None:
-    """解析解密後的封包。用不到的種類（例如陀螺儀）回傳 None；內容不合理丟出 ValueError。"""
+def parse_packet(data: bytes) -> StatusPacket | BatteryPacket | TurnPacket | OrientationPacket | None:
+    """解析解密後的封包。用不到的種類（例如方塊資訊）回傳 None；內容不合理丟出 ValueError。"""
     bits = "".join(f"{byte:08b}" for byte in data)
 
     def number(start: int, length: int) -> int:
@@ -94,7 +106,19 @@ def parse_packet(data: bytes) -> StatusPacket | BatteryPacket | TurnPacket | Non
         newest_first = [
             (_parse_turn(number(96 + i * 5, 5)), number(8 + i * 16, 16) / 1000) for i in range(5)]
         return TurnPacket(number(88, 8), tuple(reversed(newest_first)))
+    if data[0] == GYRO:
+        return _parse_orientation(data)
     return None
+
+
+def _parse_orientation(data: bytes) -> OrientationPacket:
+    """第 1～16 位元組是 4 個有號 32 位元整數（低位在前），除以 2^30 得到 w、x、y、z。"""
+    if len(data) < 17:
+        raise ValueError("方向封包太短")
+    values = [int.from_bytes(data[i:i + 4], "little", signed=True) / 2**30 for i in (1, 5, 9, 13)]
+    if abs(math.hypot(*values) - 1) > _LENGTH_TOLERANCE:
+        raise ValueError("方向的長度不是 1")
+    return OrientationPacket(*values)
 
 
 def _parse_turn(code: int) -> str:

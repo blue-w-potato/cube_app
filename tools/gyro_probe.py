@@ -25,15 +25,17 @@ from pathlib import Path
 from bleak.exc import BleakError
 
 from core.cube_source import Connection
+from core.orientation import Orientation
 from sources.bluetooth_cube import BluetoothCube
-from sources.moyu_protocol import BATTERY, INFO, STATUS, TURN, WRITE_UUID, StatusPacket, TurnPacket, parse_packet
+from sources.moyu_protocol import (
+    BATTERY, GYRO, INFO, STATUS, TURN, WRITE_UUID, StatusPacket, TurnPacket, parse_packet,
+)
 from sources.turn_tracker import TurnTracker
 from storage.user_folder import user_history_path
 from ui.payloads import shown_notation
 
-# 171 的格式與開啟指令取自開源專案 poliva/smartcube-web-bluetooth（MIT）的 src/smartcube/protocols/moyu32.ts。
-# 還沒有在使用者的方塊上驗證過
-GYRO = 171
+# 取自開源專案 poliva/smartcube-web-bluetooth（MIT）的 src/smartcube/protocols/moyu32.ts。
+# 2026-12-27 在使用者的方塊上實測，不送這個指令就有陀螺儀資料；指令本身沒有驗證過
 _ENABLE_GYRO = bytes([172, 0, 1]) + bytes(17)
 _ENABLE_COMMAND = r".venv\Scripts\python -m tools.gyro_probe --enable-gyro"
 
@@ -208,6 +210,8 @@ class Collector:
     def on_state(self, facelets: str) -> None: ...
 
     def on_turn(self, notation: str, seconds: float) -> None: ...
+
+    def on_orientation(self, orientation: Orientation) -> None: ...
 
     def on_battery(self, percent: int) -> None: ...
 

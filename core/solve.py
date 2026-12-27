@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
+from core.orientation import Orientation
 from core.steps import FLOAT_TOLERANCE, Step, TimedMove, group_steps
 
 PAUSE_SECONDS = 0.8        # 相鄰兩次轉動間隔達到這個秒數，就算一次停頓
@@ -26,6 +27,8 @@ class Solve:
     solved_at: datetime | None
     scramble: str          # 開始解之前的 54 字元狀態
     moves: tuple[TimedMove, ...]       # 方塊回報的每一次 90 度轉動，存檔的就是它
+    # 附加資料，不影響兩筆是否相同；讀檔時不讀入，因為還沒有功能使用它
+    orientations: tuple[Orientation, ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         if not self.moves or self.moves[0].seconds != 0:

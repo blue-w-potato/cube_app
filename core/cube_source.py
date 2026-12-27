@@ -7,6 +7,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Protocol
 
+from core.orientation import Orientation
+
 
 class Connection(Enum):
     IDLE = "idle"                      # 沒有在連線，也不會自動重試
@@ -27,6 +29,9 @@ class CubeListener(Protocol):
 
     def on_turn(self, notation: str, seconds: float) -> None:
         """seconds：轉動發生的時刻。只保證兩步相減是正確的間隔，不對應任何時鐘。"""
+
+    def on_orientation(self, orientation: Orientation) -> None:
+        """方塊目前的方向，每秒約 20 次。沒有陀螺儀的方塊不會通知。"""
 
     def on_battery(self, percent: int) -> None: ...
 

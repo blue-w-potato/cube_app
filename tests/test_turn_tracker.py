@@ -105,3 +105,51 @@ def test_first_gap_after_lost_turns_uses_the_computer_clock(tracker):
     tracker.synchronize(11)
     later = tracker.accept(packet(12, ("U", 0.2)), 29) + tracker.accept(packet(13, ("F", 0.4)), 30)
     assert [time - before for _, time in later] == pytest.approx([19, 19.4])
+
+
+# ── 把到達時刻換算成轉動用的時間 ──
+
+def test_arrival_time_is_kept_before_any_turn():
+    tracker = TurnTracker()
+    assert tracker.to_turn_time(12.5) == 12.5
+    tracker.synchronize(7)
+    assert tracker.to_turn_time(12.5) == 12.5
+
+
+def test_arrival_time_is_shifted_by_the_delay_of_the_last_turn(tracker):
+    tracker.accept(packet(1, ("R", 0.1)), 99.0)
+    assert tracker.to_turn_time(99.5) == pytest.approx(99.5)
+    tracker.accept(packet(2, ("U", 1.0)), 100.05)                    # 累加時間是 100.00
+    assert tracker.to_turn_time(100.55) == pytest.approx(100.5)
+    tracker.accept(packet(2, ("U", 1.0)), 100.9)                     # 重複的封包沒有新轉動，不影響換算
+    assert tracker.to_turn_time(101.05) == pytest.approx(101.0)
+
+
+def test_converting_does_not_change_later_turns(tracker):
+    tracker.accept(packet(1, ("R", 0.1)), 10)
+    tracker.to_turn_time(11)
+    assert tracker.accept(packet(2, ("U", 1.5)), 11.6)[0][1] == pytest.approx(11.5)
+
+
+def test_arrival_time_after_recovering_lost_packets(tracker):
+    tracker.accept(packet(1, ("R", 0.1)), 10)
+    recovered = tracker.accept(packet(4, ("U", 0.3), ("F", 0.3), ("D", 0.4)), 11.04)
+    assert recovered[-1][1] == pytest.approx(11.0)
+    assert tracker.to_turn_time(11.14) == pytest.approx(11.1)
+
+
+def test_arrival_time_across_a_reconnection(tracker):
+    tracker.accept(packet(1, ("R", 0.1)), 10)
+    tracker.accept(packet(2, ("U", 1.0)), 11.2)                      # 晚到 0.2 秒
+    tracker.forget()
+    assert tracker.to_turn_time(15.2) == pytest.approx(15)
+    tracker.synchronize(9)                                           # 斷線時又轉了幾步
+    assert tracker.to_turn_time(16.2) == pytest.approx(16)
+    [(_, turned_at)] = tracker.accept(packet(10, ("F", 0.3)), 17.2)
+    assert turned_at == pytest.approx(17) and tracker.to_turn_time(17.3) == pytest.approx(17.1)
+
+
+def test_arrival_time_when_the_first_turn_was_the_late_one(tracker):
+    tracker.accept(packet(1, ("R", 0.1)), 10.2)                      # 晚到 0.2 秒，累加時間以它為準
+    tracker.accept(packet(2, ("U", 1.0)), 11.0)                      # 準時到，累加時間是 11.2
+    assert tracker.to_turn_time(11.5) == pytest.approx(11.7)

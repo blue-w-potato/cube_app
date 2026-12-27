@@ -15,9 +15,10 @@ from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
 
 from core.cube_source import Connection, CubeListener
+from core.orientation import Orientation
 from sources.moyu_protocol import (
     BATTERY, INFO, NOTIFY_UUID, STATUS, WRITE_UUID,
-    BatteryPacket, MoyuCipher, StatusPacket, TurnPacket, mac_from_name, parse_packet, request,
+    BatteryPacket, MoyuCipher, OrientationPacket, StatusPacket, TurnPacket, mac_from_name, parse_packet, request,
 )
 from sources.turn_tracker import TurnTracker
 
@@ -171,6 +172,9 @@ class BluetoothCube:
                 self._listener.on_turn(notation, seconds)
             if not self._tracker.is_synchronized:
                 self._state_wanted.set()           # 遺失太多步，直接問方塊現在的樣子
+        elif isinstance(packet, OrientationPacket) and self._state_received.is_set():      # 還不確定金鑰時不能信
+            seconds = self._tracker.to_turn_time(arrived_at)
+            self._listener.on_orientation(Orientation(seconds, packet.w, packet.x, packet.y, packet.z))
 
 
 def candidate_macs(device, advertisement) -> list[str]:

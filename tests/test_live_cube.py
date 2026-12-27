@@ -4,6 +4,7 @@ from core.cube import SOLVED_FACELETS
 from core.cube_source import Connection
 from core.listener_group import ListenerGroup
 from core.live_cube import LiveCube
+from core.orientation import Orientation
 from ui.live_api import LiveApi
 
 
@@ -84,3 +85,26 @@ def test_disconnect(live):
     source.listener.on_connection(Connection.CONNECTED, "")
     api.disconnect()
     assert source.listener is None and api.get_update(0, 0)["connection"] == "idle"
+
+
+def test_orientation_does_not_change_the_state(live):
+    live.on_state(SOLVED_FACELETS)
+    live.on_turn("R", 1)
+    before = live.state
+    live.on_orientation(Orientation(1.0, 1.0, 0.0, 0.0, 0.0))
+    assert live.state is before
+
+
+def test_group_forwards_orientations_in_order():
+    received = []
+
+    class Recorder(LiveCube):
+        def on_orientation(self, orientation):
+            received.append((self, orientation))
+
+    first, second = Recorder(), Recorder()
+    group = ListenerGroup(first, second)
+    orientations = [Orientation(seconds, 1.0, 0.0, 0.0, 0.0) for seconds in (1.0, 2.0)]
+    for orientation in orientations:
+        group.on_orientation(orientation)
+    assert received == [(listener, orientation) for orientation in orientations for listener in (first, second)]

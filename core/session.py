@@ -3,16 +3,20 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
+from itertools import accumulate
 from random import Random
 from threading import Lock
 
 from core.cube import Cube, parse_turn
 from core.cube_source import Connection
+from core.orientation import Orientation
 from core.scramble import ScrambleGuide, make_scramble
 from core.solve import Solve, TimedMove
+
+_LEAD_SECONDS = 1.0        # 第一次轉動之前，方向保留多久
 
 # 換掉打亂公式時，告訴使用者原因
 _NOW_SOLVED = "方塊已還原，換了一組新的打亂"
@@ -54,6 +58,7 @@ class SolveSession:
         self._notice = ""
         self._last_solve: Solve | None = None
         self._moves: list[TimedMove] = []
+        self._orientations: list[Orientation] = []      # 秒數還是來源的時間軸，完成時才換算
         self._started_at: float | None = None     # 只給畫面計時；成績由每一步的時間算出
         self._first_turn_at = 0.0
 
@@ -80,6 +85,13 @@ class SolveSession:
 
     def on_battery(self, percent: int) -> None:
         """流程用不到電量。"""
+
+    def on_orientation(self, orientation: Orientation) -> None:
+        with self._lock:
+            if self._phase is Phase.READY:
+                self._drop_orientations_before(orientation.seconds - _LEAD_SECONDS)    # 等多久都不會累積
+            if self._phase in (Phase.READY, Phase.SOLVING):
+                self._orientations.append(orientation)
 
     def on_state(self, facelets: str) -> None:
         with self._lock:
@@ -108,6 +120,7 @@ class SolveSession:
             if self._phase is Phase.READY:
                 self._phase = Phase.SOLVING
                 self._started_at, self._first_turn_at = self._clock(), seconds
+                self._drop_orientations_before(seconds - _LEAD_SECONDS)
             self._add_move(notation, seconds)
             if self._cube.is_solved():
                 self._finish()
@@ -119,6 +132,7 @@ class SolveSession:
         self._guide = ScrambleGuide(make_scramble(self._random))
         self._scramble_began_solved = self._cube.is_solved()
         self._started_at = None
+        self._orientations = []
         self._notice = notice
 
     def _get_ready(self) -> None:
@@ -133,8 +147,17 @@ class SolveSession:
         earliest = self._moves[-1].seconds if self._moves else 0.0
         self._moves.append(TimedMove(notation, max(seconds - self._first_turn_at, earliest)))
 
+    def _drop_orientations_before(self, earliest: float) -> None:
+        self._orientations = [orientation for orientation in self._orientations if orientation.seconds >= earliest]
+
+    def _timed_orientations(self) -> tuple[Orientation, ...]:
+        """秒數改從第一次轉動起算；換算的時間可能倒退，比前一筆早時改用前一筆的。"""
+        seconds = accumulate((orientation.seconds for orientation in self._orientations), max)
+        return tuple(replace(orientation, seconds=at - self._first_turn_at)
+                     for orientation, at in zip(self._orientations, seconds))
+
     def _finish(self) -> None:
-        solve = Solve(self._ready_at, self._scrambled, tuple(self._moves))
+        solve = Solve(self._ready_at, self._scrambled, tuple(self._moves), self._timed_orientations())
         self._last_solve = solve
         try:
             self._record(solve)

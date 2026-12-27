@@ -1,4 +1,6 @@
 """照協定造假封包。只給測試使用，刻意不共用正式程式的解析，才能互相檢查。"""
+import struct
+
 from sources.moyu_protocol import MoyuCipher
 
 MAC = "CF:30:16:00:A6:84"
@@ -18,6 +20,10 @@ def status_packet(count, facelets, mac=MAC):
 
 def battery_packet(percent, mac=MAC):
     return encrypt_bits(f"{164:08b}{percent:08b}", mac)
+
+
+def orientation_packet(w, x, y, z, mac=MAC):
+    return MoyuCipher(mac).encrypt(struct.pack("<B4i3x", 171, *(round(value * 2**30) for value in (w, x, y, z))))
 
 
 def turn_packet(count, newest_first, gaps_ms, mac=MAC):
