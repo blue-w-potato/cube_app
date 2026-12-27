@@ -143,6 +143,7 @@ def _collect(window, solves, source, api):
     data["orientations"] = [js(_ORIENTATION)]
     data["stages"] = _collect_stages(js, window, solves)
     data["half_turn"] = _collect_half_turn(js, window)
+    data["step_list"] = _collect_step_list(js, window, solves)
     data["analysis"] = _collect_analysis(js, window)
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source, api)
@@ -312,12 +313,115 @@ def _collect_half_turn(js, window):
         await show(%s);                       // U、D、U：PLL 有秒數，但 0 步
         const pll = [...document.querySelectorAll('#stage-list button')][6];
         result.noSteps = [pll.disabled, pll.querySelector('strong').textContent, pll.title.includes('0 步'),
-          document.querySelectorAll('#stage-bar .segment').length];
+          document.querySelectorAll('#stage-bar .segment').length,
+          [...document.querySelectorAll('#step-list small')].map((title) => title.textContent)];
         await replay.selectSolve(selectedId);
         window.half = result; })().catch((error) => { window.half = { error: String(error) }; }); null"""
        % (crossing, no_steps))
     _wait(window, "window.half !== null")
     return js("window.half")
+
+
+def _collect_step_list(js, window, solves):
+    """打開紀錄，用各種方式移動，再換成很長的、沒解完的，最後切換分頁。"""
+    long = solve_by(["R2", "U2", "B2", "D2"] * 75)                      # 半轉的字最寬，粗體時最容易換行
+    api = ReplayApi(SolveHistory([crossing_solve(), long]), [])
+    crossing, long = json.dumps(api.get_replay(0)), json.dumps(api.get_replay(1))
+    js("""window.listed = null; (async () => {
+        const { replay } = app, { player } = replay, { api } = replay;
+        const show = async (data) => {
+          replay.api = { get_replay: async () => data };
+          await replay.selectSolve(-1);
+          replay.api = api;
+        };
+        const find = (name) => document.querySelector(name), click = (name) => find(name).click();
+        const list = find('#step-list'), toggle = find('#toggle-steps');
+        const buttons = () => [...list.querySelectorAll('button')];
+        const groups = () => [...list.children].map((group) => [
+          group.querySelector('small')?.textContent ?? '', [...group.querySelectorAll('button')].map((b) => b.textContent)]);
+        const marked = () => buttons().flatMap((b, index) => (b.hasAttribute('aria-current') ? [index + 1] : []));
+        const box = (name) => { const { top, bottom } = find(name).getBoundingClientRect(); return [top, bottom]; };
+        const isShown = () => getComputedStyle(list).display !== 'none';
+        const isInside = () => { const item = list.querySelector('[aria-current]').getBoundingClientRect();
+          const area = list.getBoundingClientRect(); return item.top >= area.top && item.bottom <= area.bottom; };
+        const result = { before: [isShown(), toggle.textContent, toggle.nextElementSibling.id], controls: [box('#controls')] };
+
+        await show(%s);
+        click('#toggle-steps');
+        result.after = [isShown(), toggle.textContent];
+        result.groups = groups();
+        list.style.width = '150px';                                    // 變窄，逼出換行
+        result.titlesStayWithSteps = [...list.querySelectorAll('small')].every((title) => {
+          const [a, b] = [title, title.nextElementSibling].map((item) => item.getBoundingClientRect());
+          return a.top < b.bottom && b.top < a.bottom; });
+        list.style.width = '';
+        const moves = { start: () => player.seek(player.start), next: () => click('#next'),
+          drag: () => { const line = find('#timeline'); line.value = 1250; line.dispatchEvent(new Event('input')); },
+          stage: () => document.querySelectorAll('#stage-list button')[5].click(), previous: () => click('#previous'),
+          end: () => player.seek(player.end) };
+        result.marked = Object.entries(moves).map(([name, move]) => { move(); return [name, player.stepsDone, marked()]; });
+        player.seek(player.start); player.play();
+        buttons()[6].click();
+        result.clicked = [player.stepsDone, player.isPlaying, marked(), find('#turn').textContent];
+        player.seek(1.9); player.play();
+        const wasMarked = marked().join();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        player.pause();
+        result.played = [wasMarked, marked(), player.stepsDone];
+
+        await show(%s);
+        await new Promise((resolve) => setTimeout(resolve, 100));      // 等方塊依新的高度重畫
+        result.stillShown = isShown();
+        result.boxes = [box('#step-list'), box('#cube'), box('#cube canvas'), box('#controls')];
+        result.overflow = list.scrollHeight > list.clientHeight;
+        result.visible = [300, 150, 1].map((count) => { player.seekToStep(count); return isInside(); });
+        click('#toggle-steps'); player.seekToStep(300); click('#toggle-steps');
+        result.visible.push(isInside());                               // 關著時移動，打開也要看得到
+        const frames = () => new Promise((resolve) => setTimeout(resolve, 100));
+        player.seekToStep(110);
+        list.style.width = '300px'; await frames();                    // 換行位置變了，仍要看得到
+        result.visible.push(isInside());
+        list.style.width = '';
+        const heights = () => [box('#cube')[1] - box('#cube')[0], list.clientHeight,
+          box('main')[1] - box('#controls')[1]];                       // 最後一個是控制列下方剩多少，負的就是被切掉
+        const resize = (width, height) => {                            // 主畫面是視窗扣掉左側 290 與頂端 42
+          Object.assign(find('main').style, { width, height }); return frames(); };
+        await resize('510px', '518px');           // 程式允許的最小視窗
+        result.short = heights(); result.visible.push(isInside());
+        await resize('621px', '422px');           // 1366×768、縮放 1.5 倍
+        result.tiny = [heights()]; result.visible.push(isInside());
+        click('#toggle-steps'); await frames(); result.tiny.push(heights()); click('#toggle-steps');
+        await resize('', '');
+        player.seek(player.start);
+        result.backToTop = [list.scrollTop];
+        player.seekToStep(300);
+        await show(%s);
+        result.backToTop.push(list.scrollTop);
+        // 標示走過每一步，換行位置都不變
+        const lines = () => buttons().map((item) => [item.offsetTop, item.offsetLeft]).join();
+        const wrapped = new Set([lines()]);
+        for (let count = 1; count <= player.stepCount; count += 1) { player.seekToStep(count); wrapped.add(lines()); }
+        result.wraps = wrapped.size;
+        const [plain, chosen] = [buttons()[0], list.querySelector('[aria-current]')].map((item) => getComputedStyle(item).borderColor);
+        result.isMarkVisible = plain !== chosen;
+        result.pageScroll = [document.scrollingElement.scrollTop, find('main').scrollTop];
+
+        await replay.selectSolve(%d);                                  // 沒解完的那筆
+        result.unfinished = groups();
+        click('[data-open=analysis]');       // 不切到即時解題，免得開始連線
+        result.inAnalysis = isShown();
+        click('[data-open=replay]');
+        result.backAgain = isShown();
+        document.body.toggleAttribute('data-empty', true);
+        result.whenEmpty = isShown();
+        document.body.toggleAttribute('data-empty', false);
+        click('#toggle-steps');
+        result.closed = [isShown(), toggle.textContent];
+        result.controls.push(box('#controls'));
+        window.listed = result; })().catch((error) => { window.listed = { error: String(error.stack) }; }); null"""
+       % (crossing, long, long, len(solves)))
+    _wait(window, "window.listed !== null")
+    return js("window.listed")
 
 
 def _collect_analysis(js, window):
@@ -803,7 +907,43 @@ def test_clicking_a_stage_that_starts_inside_a_half_turn(observed):
 
 
 def test_stage_with_time_but_no_steps_is_not_shown_as_skipped(observed):
-    assert observed["half_turn"]["noSteps"] == [False, "0.05", True, 2]
+    assert observed["half_turn"]["noSteps"] == [False, "0.05", True, 2, ["十字"]]
+
+
+def test_step_list_shows_every_step_by_stage(observed):
+    shown = observed["step_list"]
+    assert "error" not in shown, shown["error"]
+    assert shown["before"] == [False, "顯示紀錄", "restart"]
+    assert shown["after"] == [True, "隱藏紀錄"] and shown["closed"] == [False, "顯示紀錄"]
+    assert shown["groups"] == [["十字", ["U"]], ["F2L 4", ["L", "D", "L2"]], ["OLL", ["D'", "L", "D'", "L'", "D2", "L"]]]
+    assert shown["titlesStayWithSteps"]
+    first = observed["solves"][0]
+    steps = Solve(None, first.scramble, first.moves[:-1]).steps
+    assert shown["unfinished"] == [["", [shown_notation(step.notation) for step in steps]]]
+
+
+def test_step_list_marks_the_latest_step(observed):
+    shown = observed["step_list"]
+    assert shown["marked"] == [["start", 0, []], ["next", 1, [1]], ["drag", 3, [3]], ["stage", 4, [4]],
+                               ["previous", 3, [3]], ["end", 10, [10]]]
+    assert shown["clicked"] == [7, False, [7], "第 7 / 10 步　D'"]
+    before, marked, done = shown["played"]
+    assert before == "5" and marked == [done] and done > 5
+
+
+def test_step_list_keeps_everything_else_in_place(observed):
+    shown = observed["step_list"]
+    steps, cube, canvas, controls = shown["boxes"]
+    assert steps[1] <= cube[0] <= canvas[0] and cube[1] <= controls[0]
+    assert canvas[1] - canvas[0] > 200                               # 方塊仍然看得清楚
+    height, list_height, below = shown["short"]
+    assert height >= 119 and list_height >= 40 and below >= -0.5
+    (_, list_height, below), (_, _, below_closed) = shown["tiny"]
+    assert list_height >= 40 and below >= -0.5 and below_closed >= -0.5             # 再矮也不能切掉按鈕
+    assert shown["backToTop"] == [0, 0] and shown["wraps"] == 1 and shown["isMarkVisible"]
+    assert shown["overflow"] and all(shown["visible"]) and shown["pageScroll"] == [0, 0]
+    assert shown["controls"][0] == shown["controls"][1]
+    assert shown["stillShown"] and shown["backAgain"] and not shown["inAnalysis"] and not shown["whenEmpty"]
 
 
 def test_unfinished_solve_shows_a_message_and_still_replays(observed):

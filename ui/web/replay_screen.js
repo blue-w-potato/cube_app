@@ -1,7 +1,8 @@
-// 歷史重播畫面：把清單、播放控制、階段面板與 3D 方塊接在一起，也負責刪除紀錄。
+// 歷史重播畫面：把清單、播放控制、階段面板、步驟清單與 3D 方塊接在一起，也負責刪除紀錄。
 
 import { Player } from "./player.js";
 import { StagePanel } from "./stage_panel.js";
+import { StepList } from "./step_list.js";
 
 const element = (id) => document.getElementById(id);
 
@@ -22,6 +23,10 @@ export class ReplayScreen {
       { bar: element("stage-bar"), list: element("stage-list"), message: element("stage-message") },
       (stepCount) => this.player.seekToStep(stepCount),
     );
+    this.stepList = new StepList({ list: element("step-list"), toggle: element("toggle-steps") }, (stepCount) => {
+      this.player.pause();
+      this.player.seekToStep(stepCount);
+    });
     this.#connectControls();
   }
 
@@ -68,6 +73,7 @@ export class ReplayScreen {
     // 時間軸用整數毫秒：瀏覽器會截短小數，拖到底時最後一步會轉不完
     element("timeline").min = Math.floor(this.player.start * 1000);
     element("timeline").max = Math.ceil(end * 1000);
+    this.stepList.load(steps, stages);
     this.stagePanel.load(stages, pauses, { start: this.player.start, end });
     if (this.isActive) this.view.load(this.replay.stickers, steps);
     this.player.load(steps.map((step) => step.seconds));
@@ -123,6 +129,7 @@ export class ReplayScreen {
     const done = player.stepsDone;
     this.view.show(done, player.nextStepProgress);
     this.stagePanel.highlight(done);
+    this.stepList.highlight(done);
     element("timeline").value = Math.round(player.position * 1000);
     element("time").textContent =
       `${Math.max(player.position, 0).toFixed(2)} / ${player.end.toFixed(2)} 秒`;

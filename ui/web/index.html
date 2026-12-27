@@ -56,6 +56,7 @@
     </section>
   </aside>
   <main>
+    <div id="step-list" class="replay-only" role="group" aria-label="這次還原的每一步，點選可跳到該步" hidden></div>
     <div id="cube"></div>
     <div id="empty" class="replay-only">
       <h2>還沒有解題紀錄</h2>
@@ -70,6 +71,7 @@
       <div id="stage-bar" class="stage-bar" aria-hidden="true"></div>
       <input id="timeline" type="range" step="1" aria-label="時間軸">
       <div class="buttons">
+        <button id="toggle-steps">顯示紀錄</button>
         <button id="restart">從頭播放</button>
         <button id="previous">上一步</button>
         <button id="play" class="primary">播放</button>

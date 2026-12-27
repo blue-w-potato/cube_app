@@ -95,6 +95,17 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .primary:hover { background: var(--accent-hover); }
 label { font-size: 14px; }
 
+/* 步驟清單：每段是一個階段，段內也可以換行。視窗很矮時先縮清單（至少留一行），再縮方塊，控制列才不會被擠出去 */
+body[data-screen="replay"] #cube { flex-basis: 120px; }
+#step-list { flex-shrink: 100000; min-height: 43px; max-height: 146px; overflow-y: auto; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--panel); line-height: 26px; }
+#step-list div { display: inline; margin-right: 14px; }
+#step-list span { white-space: nowrap; }
+#step-list small { margin-right: 4px; color: var(--muted); font-size: 12px; }
+/* 31px 放得下粗體的 R2，標示移動時才不會重新換行 */
+#step-list button { min-width: 31px; padding: 1px 4px; border-color: transparent; border-radius: 4px; background: none; font-size: 15px; line-height: 20px; }
+#step-list button:hover { background: var(--hover); }
+#step-list button[aria-current] { border-color: var(--accent); background: var(--selected); font-weight: 700; }
+
 /* 階段面板 */
 .stage-list { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 12px 0 8px; }
 .stage-list button { display: grid; gap: 3px; min-width: 0; padding: 6px 8px; text-align: left; }
@@ -166,7 +177,7 @@ h2 { margin: 0; font-size: 16px; }
 #empty { display: none; }
 body[data-empty] #empty { display: grid; gap: 12px; flex: 1; place-content: center; justify-items: center; padding: 24px; text-align: center; }
 #empty p { margin: 0; color: var(--muted); }
-body[data-empty][data-screen="replay"] :is(#cube, #controls) { display: none; }
+body[data-empty][data-screen="replay"] :is(#cube, #controls, #step-list) { display: none; }
 .danger { color: var(--danger); }
 #delete-solve { margin-left: 16px; }
 dialog { background: var(--raised); max-width: 400px; padding: 20px; border: 1px solid var(--line); border-radius: 10px; color: inherit; }
