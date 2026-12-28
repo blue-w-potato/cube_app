@@ -2,6 +2,7 @@
 
 import { AnalysisScreen } from "./analysis_screen.js";
 import { AppearanceMenu } from "./appearance_menu.js";
+import { CubePose } from "./cube_pose.js";
 import { CubeView } from "./cube_view.js";
 import { LiveScreen } from "./live_screen.js";
 import { ReplayScreen } from "./replay_screen.js";
@@ -11,10 +12,11 @@ import { StatisticsPanel } from "./statistics_panel.js";
 async function start() {
   const { api } = window.pywebview;
   const view = new CubeView(document.getElementById("cube"));
+  const pose = new CubePose(view, document.getElementById("follow-hands"));
 
   const statistics = new StatisticsPanel(api.records, (id) => open("replay", id));
   const replay = new ReplayScreen(
-    view, { replayApi: api.replay, recordsApi: api.records }, () => statistics.refresh());
+    view, pose, { replayApi: api.replay, recordsApi: api.records }, () => statistics.refresh());
   const analysis = new AnalysisScreen(api.analysis);
   const solvePanel = new SolvePanel({ solveApi: api.solve, replayApi: api.replay }, {
     onFinished: async (id) => {
@@ -28,7 +30,7 @@ async function start() {
   });
   const screens = {
     replay,
-    live: new LiveScreen(view, api.live, solvePanel),
+    live: new LiveScreen(view, pose, api.live, solvePanel),
     analysis,
   };
   const tabs = [...document.querySelectorAll("[data-open]")];
@@ -44,7 +46,7 @@ async function start() {
   document.getElementById("start-solving").addEventListener("click", () => open("live"));
 
   await Promise.all([open("replay"), statistics.refresh(), new AppearanceMenu(api.appearance).load()]);
-  window.app = { view, solvePanel, ...screens };   // 給自動測試使用
+  window.app = { view, pose, solvePanel, ...screens };   // 給自動測試使用
 }
 
 // pywebview 的 API 可能比這個檔案早或晚準備好

@@ -160,14 +160,35 @@ def test_a_solve_without_orientations_is_saved_exactly_as_before(tmp_path):
         '"move_log": [["R", 0.0], ["R\'", 1.0]], "scramble": "' + SOLVED_FACELETS + '"}\n')
 
 
-def test_orientations_are_ignored_when_loading(tmp_path):
-    solves, problems = load_solves(write(tmp_path, json.dumps({**GOOD, "orientations": "看不懂也沒關係"})))
-    assert problems == [] and solves[0].orientations == ()
+def test_orientations_are_loaded(tmp_path):
+    path = tmp_path / "solves.jsonl"
+    append_solve(path, replace(simulated_solves(1)[0], orientations=ORIENTATIONS))
+    [solve], problems = load_solves(path)
+    assert problems == []
+    assert solve.orientations == (Orientation(-0.988, 0.0134, 0.8333, 0.552, -0.0276), ORIENTATIONS[1])
+
+
+def test_rounded_orientations_are_accepted(tmp_path):
+    path = write(tmp_path, json.dumps({**GOOD, "orientations": [[0, 0.995, 0, 0, 0]]}))
+    assert load_solves(path)[0][0].orientations == (Orientation(0, 0.995, 0, 0, 0),)
+
+
+@pytest.mark.parametrize("orientations", [
+    "看不懂", None, 5, {"a": 1}, [5], [[0, 1, 0, 0]], [[0, 1, 0, 0, 0, 0]], [[0, "1", 0, 0, 0]], [[0, None, 0, 0, 0]],
+    [[0, 0.985, 0, 0, 0]], [[0, 1.015, 0, 0, 0]], [[float("nan"), 1, 0, 0, 0]], [[0, float("inf"), 0, 0, 0]],
+    [[10 ** 400, 1, 0, 0, 0]], [[1, 1, 0, 0, 0], [0.5, 1, 0, 0, 0]], [[0, 1, 0, 0, 0], [1, 9, 0, 0, 0]],
+])
+def test_bad_orientations_do_not_lose_the_solve(tmp_path, orientations):
+    path = write(tmp_path, json.dumps({**GOOD, "orientations": orientations}))
+    [solve], problems = load_solves(path)
+    assert problems == [] and solve.orientations == ()
+    delete_solve(path, solve)
+    assert path.read_bytes() == b""
 
 
 @pytest.mark.parametrize("is_reloaded", [False, True])
 def test_deleting_a_solve_with_orientations_moves_the_whole_line(tmp_path, is_reloaded):
-    """剛解完的那筆在記憶體裡有方向，重新開啟後讀到的沒有；兩種都要刪得掉。"""
+    """剛解完的那筆方向沒有四捨五入，和重新開啟後讀到的不同；兩種都要刪得掉。"""
     path, solves = tmp_path / "solves.jsonl", simulated_solves(2)
     solves[0] = replace(solves[0], orientations=ORIENTATIONS)
     for solve in solves:

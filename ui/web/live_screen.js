@@ -1,6 +1,8 @@
 // 即時畫面：定時詢問 Python 有沒有新消息，讓 3D 方塊跟著實體轉，並更新解題面板。
 // 離開畫面後放慢，只留意有沒有新的紀錄。
 
+import { AlignmentPrompt } from "./alignment_prompt.js";
+import { RotationFollower } from "./rotation_follower.js";
 import { TurnFollower } from "./turn_follower.js";
 
 const POLL_MILLISECONDS = 30;
@@ -14,11 +16,14 @@ const CONNECTION_TEXT = {
 };
 const TOGGLE_TEXT = { idle: "連線", connected: "中斷連線" };      // 其他狀態都是「取消連線」
 
+const NOT_ALIGNED = "請先按「對齊正面」";
+
 const element = (id) => document.getElementById(id);
 
 export class LiveScreen {
-  constructor(view, api, solvePanel) {
+  constructor(view, pose, api, solvePanel) {
     this.view = view;
+    this.pose = pose;
     this.api = api;
     this.solvePanel = solvePanel;
     this.isActive = false;
@@ -31,6 +36,16 @@ export class LiveScreen {
     this.follower = new TurnFollower((done, progress) => {
       if (this.isActive) this.view.show(done, progress);
     });
+    this.rotationFollower = new RotationFollower((rotation) => {
+      if (this.isActive) this.pose.show(rotation);
+    });
+    this.alignmentPrompt = new AlignmentPrompt({
+      box: element("alignment-prompt"),
+      title: element("alignment-title"),
+      hint: element("alignment-hint"),
+      skip: element("skip-alignment"),
+    }, () => this.api.skip_alignment());
+    element("align").addEventListener("click", () => this.api.align());
     element("toggle-connection").addEventListener("click", () => this.#toggleConnection());
     element("resynchronize").addEventListener("click", () => this.api.resynchronize());
     element("mark-solved").addEventListener("click", () => this.api.mark_solved());
@@ -40,6 +55,8 @@ export class LiveScreen {
     this.isActive = true;
     this.#setFollowing(false);           // 確認連線之前，畫面上的方塊不代表實體
     if (this.stickers) this.#showLatest();
+    if (this.rotationFollower.target) this.rotationFollower.resume();
+    else this.pose.show(null, NOT_ALIGNED);
     if (this.hasStarted) {
       this.wakeUp();                     // 不必等完放慢時的間隔
       return;
@@ -51,6 +68,7 @@ export class LiveScreen {
 
   deactivate() {
     this.isActive = false;
+    this.rotationFollower.pause();
     element("cube").classList.remove("waiting");
   }
 
@@ -83,7 +101,7 @@ export class LiveScreen {
     await this.solvePanel.refresh();
   }
 
-  #apply({ connection, message, battery, version, start, turns }) {
+  #apply({ connection, message, battery, version, start, turns, rotation, alignment }) {
     if (start) {
       this.version = version;
       this.stickers = start;
@@ -92,6 +110,8 @@ export class LiveScreen {
     }
     this.turns.push(...turns);
     this.follower.follow(this.turns.length);
+    if (rotation) this.rotationFollower.follow(rotation);      // 斷線時停在最後的方向
+    this.alignmentPrompt.update(alignment);
 
     const isConnected = connection === "connected";
     this.#setFollowing(isConnected && this.stickers !== null);
@@ -107,6 +127,7 @@ export class LiveScreen {
     element("last-turn").textContent = this.turns.at(-1)?.notation ?? "—";
     element("resynchronize").disabled = !isConnected;
     element("mark-solved").disabled = !isConnected;
+    element("align").disabled = !alignment.canAsk;
   }
 
   /** 直接顯示最新的樣子，不補播動畫。 */

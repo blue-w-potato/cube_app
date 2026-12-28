@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime
+from itertools import starmap
 from pathlib import Path
 from threading import Lock
 
 from core.cube import Cube, parse_turn
+from core.orientation import Orientation
 from core.solve import Solve, TimedMove
+
+_LENGTH_TOLERANCE = 0.01      # 方向的四元數長度應該是 1，存檔時有四捨五入
 
 _write_lock = Lock()      # 存檔在藍牙執行緒、刪除在畫面執行緒；同時改檔案會互相蓋掉
 
@@ -25,7 +30,7 @@ def load_solves(path: Path) -> tuple[list[Solve], list[str]]:
         if not line.strip():
             continue
         try:
-            solves.append(_parse_solve(line))
+            solves.append(_parse_solve(line, with_orientations=True))
         except (ValueError, TypeError, KeyError) as error:
             problems.append(f"第 {number} 行無法使用，已跳過（{type(error).__name__}：{error}）")
     return solves, problems
@@ -83,16 +88,36 @@ def _is_same(line: bytes, solve: Solve) -> bool:
         return False                                   # 讀不懂的行原樣保留
 
 
-def _parse_solve(line: bytes) -> Solve:
+def _parse_solve(line: bytes, with_orientations: bool = False) -> Solve:
+    """方向不影響兩筆是否相同，只是要比對時不必花時間讀。"""
     record = json.loads(line.decode("utf-8"))
     solved_at = record["wall_time"]
     solve = Solve(
         solved_at=None if solved_at is None else datetime.fromisoformat(solved_at),
         scramble=record["scramble"],
         moves=tuple(TimedMove(notation, seconds) for notation, seconds in record["move_log"]),
+        orientations=_parse_orientations(record.get("orientations", [])) if with_orientations else (),
     )
     # 在入口就檢查內容，後面的程式便能放心使用
     Cube(solve.scramble)
     for move in solve.moves:
         parse_turn(move.notation)
     return solve
+
+
+def _parse_orientations(rows) -> tuple[Orientation, ...]:
+    """方向只影響重播的角度，內容不對時當作沒有，紀錄仍然可以使用。
+
+    一筆紀錄有數百個方向，所以整欄一起檢查，讀檔才不會變慢。
+    """
+    if not rows:
+        return ()
+    try:
+        seconds, w, x, y, z = zip(*rows, strict=True)
+        lengths = [*map(math.hypot, w, x, y, z)]
+        is_valid = (
+            all(map(math.isfinite, (*seconds, *lengths))) and list(seconds) == sorted(seconds)
+            and 1 - _LENGTH_TOLERANCE <= min(lengths) and max(lengths) <= 1 + _LENGTH_TOLERANCE)
+        return tuple(starmap(Orientation, rows)) if is_valid else ()
+    except (TypeError, ValueError, OverflowError):
+        return ()

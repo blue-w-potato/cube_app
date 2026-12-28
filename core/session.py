@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from itertools import accumulate
@@ -153,7 +153,7 @@ class SolveSession:
     def _timed_orientations(self) -> tuple[Orientation, ...]:
         """秒數改從第一次轉動起算；換算的時間可能倒退，比前一筆早時改用前一筆的。"""
         seconds = accumulate((orientation.seconds for orientation in self._orientations), max)
-        return tuple(replace(orientation, seconds=at - self._first_turn_at)
+        return tuple(orientation._replace(seconds=at - self._first_turn_at)
                      for orientation, at in zip(self._orientations, seconds))
 
     def _finish(self) -> None:

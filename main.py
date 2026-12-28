@@ -29,11 +29,14 @@ def build_api(source: CubeSource, user_history: Path) -> AppApi:
     history = SolveHistory(solves)
     theme_file = user_history.with_name("theme.txt")
 
+    live_cube = LiveCube()
+
     def record(solve: Solve) -> None:
         history.add(solve)          # 先放進清單，存檔失敗時至少還看得到
+        live_cube.align_to(solve.orientations)
         append_solve(user_history, solve)
 
-    live_cube, session = LiveCube(), SolveSession(record)
+    session = SolveSession(record)
     return AppApi(
         ReplayApi(history, problems),
         LiveApi(live_cube, source, ListenerGroup(live_cube, session)),

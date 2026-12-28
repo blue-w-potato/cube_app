@@ -1,6 +1,7 @@
 // 歷史重播畫面：把清單、播放控制、階段面板、步驟清單與 3D 方塊接在一起，也負責刪除紀錄。
 
 import { Player } from "./player.js";
+import { RotationTrack } from "./rotation_track.js";
 import { StagePanel } from "./stage_panel.js";
 import { StepList } from "./step_list.js";
 
@@ -8,8 +9,9 @@ const element = (id) => document.getElementById(id);
 
 export class ReplayScreen {
   /** onDeleted()：少了一筆紀錄。 */
-  constructor(view, { replayApi, recordsApi }, onDeleted) {
+  constructor(view, pose, { replayApi, recordsApi }, onDeleted) {
     this.view = view;
+    this.pose = pose;
     this.api = replayApi;
     this.recordsApi = recordsApi;
     this.onDeleted = onDeleted;
@@ -68,6 +70,7 @@ export class ReplayScreen {
     const replay = await this.api.get_replay(id);
     if (this.selectedId !== id) return;      // 等待時又選了別筆
     this.replay = replay;
+    this.rotations = new RotationTrack(replay.rotations);
     const { steps, stages, pauses } = this.replay;
     const end = steps.at(-1).seconds;
     // 時間軸用整數毫秒：瀏覽器會截短小數，拖到底時最後一步會轉不完
@@ -127,6 +130,7 @@ export class ReplayScreen {
     if (!this.isActive || !this.replay) return;
     const { player } = this;
     const done = player.stepsDone;
+    this.pose.show(this.rotations.at(player.position), "這筆沒有方向資料");
     this.view.show(done, player.nextStepProgress);
     this.stagePanel.highlight(done);
     this.stepList.highlight(done);

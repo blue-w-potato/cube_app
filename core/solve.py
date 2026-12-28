@@ -27,7 +27,7 @@ class Solve:
     solved_at: datetime | None
     scramble: str          # 開始解之前的 54 字元狀態
     moves: tuple[TimedMove, ...]       # 方塊回報的每一次 90 度轉動，存檔的就是它
-    # 附加資料，不影響兩筆是否相同；讀檔時不讀入，因為還沒有功能使用它
+    # 附加資料，不影響兩筆是否相同；沒有陀螺儀資料時是空的
     orientations: tuple[Orientation, ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:

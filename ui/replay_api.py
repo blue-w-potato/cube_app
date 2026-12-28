@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from core.cube import parse_turn
+from core.front import find_front
 from core.history import SolveHistory
 from core.solve import Pause, Solve
 from core.stages import Stage, split_stages
 from core.steps import Step
 from ui.payloads import stickers_payload, turn_payload
+from ui.view_rotation import view_rotation
 
 
 class ReplayApi:
@@ -36,6 +38,7 @@ class ReplayApi:
             "tps": solve.tps,
             "pauses": [_pause(pause) for pause in solve.pauses],
             "stages": [_stage(stage) for stage in split_stages(solve)],
+            "rotations": _rotations(solve),
         }
 
 
@@ -48,6 +51,14 @@ def _summary(solve_id: int, solve: Solve) -> dict:
         "pauseCount": len(solve.pauses),
         "tps": solve.tps,
     }
+
+
+def _rotations(solve: Solve) -> list[list[float]]:
+    """每一筆是 [秒, x, y, z, w]。沒有方向資料或推算不出正面時是空的。"""
+    front = find_front(solve.orientations)
+    if front is None:
+        return []
+    return [[orientation.seconds, *view_rotation(orientation, front)] for orientation in solve.orientations]
 
 
 def _step(step: Step) -> dict:

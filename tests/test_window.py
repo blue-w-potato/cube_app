@@ -4,6 +4,7 @@
 """
 import ctypes
 import json
+import math
 import time
 import winreg
 
@@ -20,6 +21,7 @@ from core.session import SolveSession
 from core.solve import Solve, TimedMove
 from core.stages import split_stages
 from core.statistics import summarize
+from tests.orientations import held
 from tests.simulated_solves import crossing_solve, simulated_solves, solve_by
 from tests.test_app import play_one_solve
 from tests.test_analysis import KINDS, TOPIC_ROWS, TOPICS
@@ -39,7 +41,7 @@ from ui.window_theme import BACKGROUNDS
 
 
 def _build_api(solves, source, theme=""):
-    """和 main.py 相同的組裝，但資料由測試決定，也不寫檔。"""
+    """和 main.py 相同的組裝，但資料由測試決定，不寫檔，解完也不修正正面。"""
     history, cube = SolveHistory(solves), LiveCube()
     session = SolveSession(history.add)
     return AppApi(
@@ -144,9 +146,11 @@ def _collect(window, solves, source, api):
     data["stages"] = _collect_stages(js, window, solves)
     data["half_turn"] = _collect_half_turn(js, window)
     data["step_list"] = _collect_step_list(js, window, solves)
+    data["pose"] = _collect_pose(js, window, solves)
     data["analysis"] = _collect_analysis(js, window)
     data["live"] = _collect_live(js, window, solves[0], source)
     data["solve"] = _collect_solve(js, window, source, api)
+    data["alignment"] = _collect_alignment(js, window, source)
     data["scroll"] = _collect_scroll(js, window, source, api)
     data["delete"] = _collect_delete(js, window)
     data["background"] = _collect_background(js, window, source, api)
@@ -422,6 +426,145 @@ def _collect_step_list(js, window, solves):
        % (crossing, long, long, len(solves)))
     _wait(window, "window.listed !== null")
     return js("window.listed")
+
+
+def _collect_pose(js, window, solves):
+    """重播一筆有方向資料的紀錄。每 0.5 秒整顆水平轉 90 度，其中一筆用正負相反的四元數。"""
+    solve = solve_by(["R", "U", "F", "L"], [0, 0.5, 1.0, 1.5])
+    data = ReplayApi(SolveHistory([solve]), []).get_replay(0)
+    turned = [_screen_rotation(90 * index) for index in range(5)]
+    turned[2] = [-value for value in turned[2]]
+    data["rotations"] = [[-0.5 + index * 0.5, *values] for index, values in enumerate(turned)]
+    js("""window.posed = null; (async () => {
+        const { replay, view } = app, { player } = replay, { api, selectedId } = replay;
+        const toggle = document.querySelector('#follow-hands');
+        const pose = () => view.cube.quaternion.toArray();
+        const state = () => [toggle.disabled, toggle.getAttribute('aria-pressed'), toggle.title];
+        const camera = () => view.camera.position.toArray();
+        const cameras = { plain: camera() }, aimed = [];
+        const checkAim = () => {                 // 鏡頭有沒有對準方塊的中心
+          const from = view.camera.position.clone();
+          aimed.push(view.camera.getWorldDirection(from.clone()).dot(from.normalize()) < -0.9999);
+        };
+        const result = { plain: [pose(), ...state()] };
+        replay.api = { get_replay: async () => (%s) };
+        await replay.selectSolve(-1);
+        result.start = [pose(), ...state()];
+        cameras.following = camera();
+        result.sought = [-0.3, 0, 0.25, 0.75, 1.5].map((seconds) => { player.seek(seconds); return pose(); });
+        result.steps = [2, 4, 1].map((count) => { player.seekToStep(count); return pose(); });
+        const { rotations } = replay, first = rotations.times[0];
+        result.edges = [first - 1, rotations.times.at(-1) + 1].map((seconds) => rotations.at(seconds).toArray());
+        player.seek(0.25);
+        toggle.click(); result.off = [pose(), ...state()]; cameras.off = camera(); checkAim();
+        player.seek(0.75); result.stillOff = pose();
+        toggle.click(); result.on = [pose(), ...state()]; cameras.on = camera(); checkAim();
+        view.camera.position.set(6, 1, 8); view.controls.update();      // 拖曳過的視角，兩種各自記得
+        player.seek(1); cameras.dragged = camera();
+        toggle.click(); cameras.offAgain = camera();
+        toggle.click(); cameras.onAgain = camera();
+        view.camera.position.set(...cameras.following); view.controls.update();
+        player.seek(player.start); player.play();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        result.played = [player.isPlaying, player.position, pose()];
+        toggle.click(); toggle.click(); result.playedOn = player.isPlaying;
+        player.pause();
+        replay.api = api;
+        await replay.selectSolve(selectedId);
+        result.after = pose(); cameras.after = camera(); result.cameras = cameras; result.aimed = aimed;
+        window.posed = result; })().catch((error) => { window.posed = { error: String(error) }; }); null"""
+       % json.dumps(data))
+    _wait(window, "window.posed !== null")
+    return js("window.posed")
+
+
+def _screen_rotation(degrees):
+    """固定角度再繞畫面的上下軸轉幾度，x、y、z、w。"""
+    half = math.radians(degrees) / 2
+    return [math.sin(half), 0.0, math.cos(half), 0.0]
+
+
+def _collect_alignment(js, window, source):
+    """在即時畫面走完對齊提示的每一種情形。"""
+    listener, now = source.listener, [500.0]
+    prompt = """(() => { const box = document.querySelector('#alignment-prompt');
+        return [getComputedStyle(box).display === 'none', box.querySelector('strong').textContent, document.querySelector('#skip-alignment').hidden]; })()"""
+    pose = "app.view.cube.quaternion.toArray()"
+    toggle = "(() => { const b = document.querySelector('#follow-hands'); return [b.disabled, b.title]; })()"
+    is_open = "!document.querySelector('#alignment-prompt').hidden"
+
+    def hold(front, *turns, seconds=0.6):
+        for _ in range(round(seconds / 0.05)):
+            now[0] += 0.05
+            listener.on_orientation(held(front, *turns, seconds=now[0]))
+
+    js("document.querySelector('[data-open=live]').click(); null")
+    listener.on_connection(Connection.CONNECTED, "")
+    _wait(window, "app.live.isActive && app.live.connection === 'connected'")
+    time.sleep(0.1)
+    result = {"without_gyro": (js(prompt), js("document.querySelector('#align').disabled"), js(toggle))}
+
+    hold(70, ("x", 90), seconds=0.05)
+    _wait(window, is_open)
+    result["asking"] = (js(prompt), js("document.querySelector('#align').disabled"), js(pose), js(toggle))
+    hold(70)
+    _wait(window, "document.querySelector('#alignment-title').textContent === '已對齊'")
+    result["done"] = (js(prompt), js(toggle))
+    _wait(window, "document.querySelector('#alignment-prompt').hidden", timeout=2)
+    result["aligned_pose"] = js(pose)
+
+    # 突然轉 90 度：中途看得到動畫，而且很快追上
+    js("""window.follow = []; { const show = app.live.rotationFollower.show;
+        app.live.rotationFollower.show = (rotation) => {
+          window.follow.push([performance.now(), rotation.toArray()]); show(rotation); }; } null""")
+    hold(70, ("z", 90), seconds=0.05)
+    time.sleep(0.6)
+    result["follow"] = js("window.follow")
+    result["stopped"] = not js("app.live.rotationFollower.isRunning")
+    result["turned_pose"] = js(pose)
+
+    js("document.querySelector('#align').click()")
+    _wait(window, is_open)
+    result["asked_again"] = js(prompt)
+    # 最小視窗又顯示上一次結果時，方塊的區域最矮
+    boxes = """['#cube', '#alignment-prompt', '#skip-alignment', '#follow-hands'].map((name) => {
+        const { left, top, right, bottom } = document.querySelector(name).getBoundingClientRect();
+        return [left, top, right, bottom]; })"""
+    result["boxes"] = [js(boxes)]
+    window.resize(800, 560)
+    time.sleep(0.5)
+    result["boxes"].append(js(boxes))
+    result["has_result"] = not js("document.querySelector('#result').hidden")
+    window.resize(1100, 760)
+    time.sleep(0.3)
+    js("document.querySelector('[data-open=replay]').click(); null")
+    _wait(window, "app.replay.isActive")
+    result["asking_in_replay"] = js(prompt)
+    hold(70, ("z", 180), seconds=0.05)                      # 離開時又轉了 90 度，回來時要直接到位
+    js("window.follow = []; document.querySelector('[data-open=live]').click(); null")
+    _wait(window, "app.live.isActive && window.follow.length >= 2")
+    time.sleep(0.3)
+    result["returned"] = js("window.follow")
+    hold(70, ("z", 90), seconds=0.05)
+    time.sleep(0.5)
+    js("document.querySelector('#skip-alignment').click()")
+    _wait(window, "document.querySelector('#alignment-prompt').hidden")
+    result["skipped"] = js(prompt)
+    result["skipped_pose"] = js(pose)
+
+    listener.on_connection(Connection.DISCONNECTED, "")
+    _wait(window, "document.querySelector('#align').disabled")
+    result["disconnected_pose"] = js(pose)
+    js("document.querySelector('[data-open=replay]').click(); null")
+    _wait(window, "app.replay.isActive")
+    result["in_replay"] = (js(pose), js("getComputedStyle(document.querySelector('#alignment-prompt')).display"))
+    js("document.querySelector('[data-open=live]').click(); null")
+    _wait(window, "app.live.isActive")
+    result["back_pose"] = js(pose)
+    listener.on_connection(Connection.CONNECTED, "")
+    js("document.querySelector('[data-open=replay]').click(); null")
+    _wait(window, "app.replay.isActive")
+    return result
 
 
 def _collect_analysis(js, window):
@@ -944,6 +1087,101 @@ def test_step_list_keeps_everything_else_in_place(observed):
     assert shown["overflow"] and all(shown["visible"]) and shown["pageScroll"] == [0, 0]
     assert shown["controls"][0] == shown["controls"][1]
     assert shown["stillShown"] and shown["backAgain"] and not shown["inAnalysis"] and not shown["whenEmpty"]
+
+
+FIXED = [0, 0, 1, 0]
+
+
+def same_rotation(actual, expected):
+    """正負相反的四元數是同一個方向。"""
+    return abs(sum(a * b for a, b in zip(actual, expected))) == pytest.approx(1, abs=0.0002)
+
+
+def test_replay_follows_how_the_cube_was_held(observed):
+    pose = observed["pose"]
+    assert "error" not in pose, pose
+    assert same_rotation(pose["start"][0], _screen_rotation(36))               # 開頭是 -0.3 秒
+    for actual, degrees in zip(pose["sought"], [36, 90, 135, 225, 360], strict=True):
+        assert same_rotation(actual, _screen_rotation(degrees)), degrees
+    for actual, degrees in zip(pose["steps"], [180, 360, 90], strict=True):
+        assert same_rotation(actual, _screen_rotation(degrees)), degrees
+    assert same_rotation(pose["edges"][0], _screen_rotation(0)) and same_rotation(pose["edges"][1], _screen_rotation(360))
+    is_playing, position, actual = pose["played"]
+    assert is_playing and same_rotation(actual, _screen_rotation(90 + position * 180))
+
+
+def test_following_can_be_turned_off(observed):
+    pose = observed["pose"]
+    assert pose["start"][1:3] == [False, "true"]
+    assert pose["off"][:3] == [FIXED, False, "false"] and pose["stillOff"] == FIXED
+    assert same_rotation(pose["on"][0], _screen_rotation(225)) and pose["on"][2] == "true"
+    assert pose["playedOn"]                                                    # 切換不影響播放
+
+
+def test_following_is_seen_from_where_the_user_sits(observed):
+    """跟著手轉時從正前方略高處看，和低頭看手上的方塊一樣；其他時候從右上方看，看得到三個面。"""
+    cameras = observed["pose"]["cameras"]
+    corner, front = pytest.approx([5, 5, 7.5]), pytest.approx([0, 5.2, 8.9])
+    assert cameras["plain"] == cameras["off"] == cameras["after"] == corner
+    assert cameras["following"] == cameras["on"] == front
+    assert observed["pose"]["aimed"] == [True, True]
+    assert cameras["dragged"] == cameras["onAgain"] == pytest.approx([6, 1, 8]) and cameras["offAgain"] == corner
+
+
+def test_solve_without_orientations_uses_the_fixed_view(observed):
+    assert observed["pose"]["plain"] == [FIXED, True, "true", "這筆沒有方向資料"]
+    assert observed["pose"]["after"] == FIXED
+
+
+def test_alignment_prompt(observed):
+    alignment = observed["alignment"]
+    question = "把方塊平放在桌上，黃色朝上、綠色朝自己"
+    not_aligned = [True, "請先按「對齊正面」"]
+    assert alignment["without_gyro"] == ([True, question, False], True, not_aligned)
+    assert alignment["asking"] == ([False, question, False], False, FIXED, not_aligned)
+    assert alignment["done"][0] == [False, "已對齊", True] and alignment["done"][1][0] is False
+    assert same_rotation(alignment["aligned_pose"], FIXED)
+    assert alignment["asked_again"] == [False, question, False]
+    assert alignment["asking_in_replay"][0]                                    # 開著時切到重播，看不到
+    assert alignment["skipped"] == [True, question, False]                     # 沒有說「已對齊」
+    assert same_rotation(alignment["skipped_pose"], alignment["turned_pose"])
+
+
+def test_alignment_prompt_fits_even_in_the_smallest_window(observed):
+    assert observed["alignment"]["has_result"]
+    normal, smallest = observed["alignment"]["boxes"]
+    assert smallest[0][3] - smallest[0][1] < 130 < normal[0][3] - normal[0][1]
+    for cube, *inside in (normal, smallest):
+        for left, top, right, bottom in inside:
+            assert cube[0] <= left and cube[1] <= top and right <= cube[2] and bottom <= cube[3]
+        prompt, _, toggle = inside
+        assert prompt[2] <= toggle[0] or toggle[3] <= prompt[1]                # 沒有蓋住開關
+
+
+def test_live_cube_turns_smoothly_to_the_latest_orientation(observed):
+    alignment, wanted = observed["alignment"], _screen_rotation(90)
+    assert same_rotation(alignment["turned_pose"], wanted) and alignment["stopped"]
+    left = [(at, _degrees_between(shown, wanted)) for at, shown in alignment["follow"]]
+    assert len([degrees for _, degrees in left if 1 < degrees < 89]) >= 3      # 有動畫，不是一下子跳過去
+    assert all(after <= before + 0.01 for (_, before), (_, after) in zip(left, left[1:]))
+    assert next(degrees for at, degrees in left if at >= left[0][0] + 200) < 90 * 0.05
+
+
+def _degrees_between(a, b):
+    return math.degrees(2 * math.acos(min(1, abs(sum(x * y for x, y in zip(a, b))))))
+
+
+def test_live_cube_is_in_place_at_once_after_coming_back(observed):
+    left_at, *after = [shown for _, shown in observed["alignment"]["returned"]]
+    assert same_rotation(left_at, _screen_rotation(90))                        # 先畫出離開前的方向
+    assert after and all(same_rotation(shown, _screen_rotation(180)) for shown in after)
+
+
+def test_live_pose_stays_while_disconnected_and_returns_after_replay(observed):
+    alignment, wanted = observed["alignment"], _screen_rotation(90)
+    assert same_rotation(alignment["disconnected_pose"], wanted)
+    assert alignment["in_replay"] == (FIXED, "none")
+    assert same_rotation(alignment["back_pose"], wanted)
 
 
 def test_unfinished_solve_shows_a_message_and_still_replays(observed):

@@ -1,11 +1,18 @@
 import json
+from dataclasses import replace
 from datetime import datetime
 
+import pytest
+
 from core.cube import SOLVED_FACELETS
+from core.front import find_front
 from core.history import SolveHistory
 from core.solve import Solve, TimedMove
+from tests.orientations import held
 from tests.simulated_solves import crossing_solve, simulated_solves
+from tests.test_front import solving
 from ui.replay_api import ReplayApi
+from ui.view_rotation import view_rotation
 
 
 def make(day):
@@ -49,6 +56,23 @@ def test_replay_includes_pauses_and_stages():
     assert len(stages) == 7
     assert set(stages[0]) == {"name", "startStep", "endStep", "isSkipped", "startSeconds", "endSeconds",
                               "pausedSeconds", "turningSeconds"}
+
+
+def test_replay_includes_how_the_cube_was_held():
+    solve = replace(make(1), orientations=tuple(solving(70)))
+    replay = ReplayApi(SolveHistory([solve]), []).get_replay(0)
+    front = find_front(solve.orientations)
+    assert len(replay["rotations"]) == 400
+    seconds, *rotation = replay["rotations"][7]
+    assert seconds == pytest.approx(0.35)
+    assert rotation == pytest.approx(view_rotation(solve.orientations[7], front))
+    json.dumps(replay)
+
+
+@pytest.mark.parametrize("orientations", [(), (held(20, seconds=1),) * 30])
+def test_replay_without_a_known_front_has_no_rotations(orientations):
+    solve = replace(make(1), orientations=orientations)
+    assert ReplayApi(SolveHistory([solve]), []).get_replay(0)["rotations"] == []
 
 
 def test_payloads_can_cross_to_javascript():

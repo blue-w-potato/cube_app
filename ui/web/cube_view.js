@@ -14,13 +14,19 @@ const STICKER_SHAPE = new RoundedBoxGeometry(0.84, 0.84, 0.03, 3, 0.015);
 const STICKER_MATERIALS = Object.fromEntries(Object.entries(STICKER_COLORS).map(
   ([color, hex]) => [color, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.45 })],
 ));
+// 資料以白色朝上為準；繞前後軸轉半圈，變成黃色朝上、綠色朝前
+const FIXED_ROTATION = new THREE.Quaternion(0, 0, 1, 0);
+const CORNER_CAMERA = [5, 5, 7.5];            // 從右上方看，看得到三個面
+const USER_CAMERA = [0, 5.2, 8.9];            // 從使用者的位置看，和低頭看手上的方塊一樣
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 
 export class CubeView {
   constructor(container) {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
-    this.camera.position.set(5, 5, 7.5);
+    this.camera.position.set(...CORNER_CAMERA);
+    this.otherCamera = new THREE.Vector3(...USER_CAMERA);      // 另一種視角，切換時互換，各自記得拖曳過的位置
+    this.isFollowing = false;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     container.append(this.renderer.domElement);
@@ -37,7 +43,7 @@ export class CubeView {
     this.scene.add(light);
 
     this.cube = new THREE.Group();
-    this.cube.rotation.z = Math.PI;         // 資料以白色朝上為準；繞前後軸轉半圈，變成黃色朝上、綠色朝前
+    this.cube.quaternion.copy(FIXED_ROTATION);
     this.scene.add(this.cube);
     this.pieces = [];
     this.turns = [];
@@ -76,6 +82,17 @@ export class CubeView {
     this.#render();
   }
 
+  /** 整顆轉到這個朝向，從使用者的位置看；null 是固定角度：黃色朝上、綠色朝前，從右上方看。 */
+  turnTo(rotation) {
+    const wanted = rotation ?? FIXED_ROTATION;
+    const isFollowing = rotation !== null;
+    if (isFollowing === this.isFollowing && this.cube.quaternion.equals(wanted)) return;
+    this.cube.quaternion.copy(wanted);
+    if (isFollowing !== this.isFollowing) this.#switchCamera();
+    this.isFollowing = isFollowing;
+    this.#render();
+  }
+
   /** 讀回目前畫面上每張貼紙的位置，讓測試能和 Python 模型比對。 */
   readStickers() {
     const rounded = (vector) => vector.toArray().map((value) => Math.round(value) + 0);
@@ -84,6 +101,13 @@ export class CubeView {
       normal: rounded(new THREE.Vector3(...normal).transformDirection(piece.object.matrix)),
       color,
     })));
+  }
+
+  #switchCamera() {
+    const current = this.camera.position.clone();
+    this.camera.position.copy(this.otherCamera);
+    this.otherCamera = current;
+    this.controls.update();                 // 讓鏡頭對準方塊，之後的拖曳也從這裡開始
   }
 
   #settle(turn) {

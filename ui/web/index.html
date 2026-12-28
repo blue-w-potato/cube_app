@@ -53,11 +53,22 @@
       <p>畫面和手上的方塊不同時按，會改成方塊回報的樣子。</p>
       <button id="mark-solved" disabled>設為已還原</button>
       <p>方塊已還原，但同步後畫面仍不對時按。</p>
+      <button id="align" disabled>對齊正面</button>
+      <p>畫面的朝向和手上不同時按。</p>
     </section>
   </aside>
   <main>
     <div id="step-list" class="replay-only" role="group" aria-label="這次還原的每一步，點選可跳到該步" hidden></div>
-    <div id="cube"></div>
+    <div id="cube">
+      <button id="follow-hands">跟著手轉</button>
+      <div id="alignment-prompt" class="live-only" role="status" hidden>
+        <div>
+          <strong id="alignment-title">把方塊平放在桌上，黃色朝上、綠色朝自己</strong>
+          <p id="alignment-hint">放好不動，會自動對齊</p>
+        </div>
+        <button id="skip-alignment">略過</button>
+      </div>
+    </div>
     <div id="empty" class="replay-only">
       <h2>還沒有解題紀錄</h2>
       <p>連上智慧方塊解一次，就能在這裡看 3D 重播和各階段的診斷。</p>
